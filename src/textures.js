@@ -384,12 +384,17 @@ function shadowSprite() {
 
 
 // Window grid textures: one cell = one bay wide and one storey high, transparent where the wall shows.
+// A sheet of WIN_NX x WIN_NY cells: a wall gets its windows as a piece of the sheet drawn onto it, which
+// the browser does in batches. (Filling each wall with a repeating pattern, as before, cost a state
+// change per wall and was the most expensive thing in a frame.)
+export const WIN_NX = 16;
+export const WIN_NY = 8;
 function windowTexture(kind, cell) {
-  const c = canvas(cell * 2);
+  const c = canvas(cell * WIN_NX, cell * WIN_NY);
   const ctx = c.getContext('2d');
   const rnd = mulberry(kind === 'res' ? 301 : kind === 'com' ? 302 : 303);
-  for (let j = 0; j < 2; j++)
-    for (let i = 0; i < 2; i++) {
+  for (let j = 0; j < WIN_NY; j++)
+    for (let i = 0; i < WIN_NX; i++) {
       const x = i * cell;
       const y = j * cell;
       if (kind === 'church' || kind === 'slit') {
@@ -485,10 +490,7 @@ export function makeTextures() {
     }
   const windows = {};
   for (const kind of ['res', 'com', 'ind', 'church', 'slit']) {
-    windows[kind] = {
-      big: { cell: 64, pat: scratch.createPattern(windowTexture(kind, 64), 'repeat') },
-      small: { cell: 20, pat: scratch.createPattern(windowTexture(kind, 20), 'repeat') },
-    };
+    windows[kind] = { big: { cell: 64, sheet: windowTexture(kind, 64) }, small: { cell: 20, sheet: windowTexture(kind, 20) } };
   }
   return {
     treeAtlas,

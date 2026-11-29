@@ -1,7 +1,7 @@
 // Buildings and trees with depth: walls and crowns lean away from a vanishing point
 // (GTA-style top-down perspective), so the city is more than a field of roofs.
 import { SUN, buildingColours, buildingLook, shade, hash01 } from './style.js';
-import { TREE_HEIGHT, TREE_SPRITE_SCALE, TREE_VARIANTS } from './textures.js';
+import { TREE_HEIGHT, TREE_SPRITE_SCALE, TREE_VARIANTS, WIN_NX, WIN_NY } from './textures.js';
 
 // Minimum-area oriented bounding box (searching the polygon's own edge directions).
 export function obbOf(r) {
@@ -425,6 +425,39 @@ export function prepDynamic(b, t) {
 }
 
 
+// Do two quads (4 points each, at Q[i * 8] and Q[j * 8]) overlap on screen by more than a pixel?
+// Walls that only share a corner do not count.
+function quadsOverlap(Q, i, j) {
+  const a = i * 8;
+  const b = j * 8;
+  for (let s = 0; s < 2; s++) {
+    const m = s ? b : a;
+    for (let e = 0; e < 8; e += 2) {
+      const f = (e + 2) & 7;
+      let nx = Q[m + f + 1] - Q[m + e + 1];
+      let ny = Q[m + e] - Q[m + f];
+      const l = Math.hypot(nx, ny);
+      if (l < 1e-6) continue;
+      nx /= l;
+      ny /= l;
+      let a0 = Infinity;
+      let a1 = -Infinity;
+      let b0 = Infinity;
+      let b1 = -Infinity;
+      for (let p = 0; p < 8; p += 2) {
+        const da = Q[a + p] * nx + Q[a + p + 1] * ny;
+        const db = Q[b + p] * nx + Q[b + p + 1] * ny;
+        if (da < a0) a0 = da;
+        if (da > a1) a1 = da;
+        if (db < b0) b0 = db;
+        if (db > b1) b1 = db;
+      }
+      if (a1 - b0 < 1 || b1 - a0 < 1) return false; // a line between them
+    }
+  }
+  return true;
+}
+
 // ---------------------------------------------------------------- buildings made of parts
 // A church with towers, a tower with a pod on it, a hall with a higher block in the middle: mapped as
 // separate parts that stand in and on each other. Sorting parts by distance, as whole buildings are,
@@ -456,13 +489,20 @@ function prepGroup(g) {
       if (o === b) continue;
       const ob = o.bb;
       if (ob[0] > bb[2] + 0.5 || ob[2] < bb[0] - 0.5 || ob[1] > bb[3] + 0.5 || ob[3] < bb[1] - 0.5) continue;
-      if ((ob[2] - ob[0]) * (ob[3] - ob[1]) < area * 0.6) continue; // a pinnacle does not hide a tower
+      const oArea = (ob[2] - ob[0]) * (ob[3] - ob[1]);
       const top = topOf(o.dyn);
-      if (top > d.mh + 1 && top < d.he - 2) cuts.push(top);
+      if (top <= d.mh + 1 || top >= d.he - 2) continue;
+      // Every section draws the walls again, so a part is cut only where it changes the picture:
+      // where something sits on or round it higher up (the pod of a tower), or where it is a tower
+      // rising well above a bigger body beside it (a church tower over the nave). The wings of an
+      // ordinary block, a storey or two apart, are fine as they are.
+      const stacked = o.dyn.mh > d.mh + 1 && oArea >= area * 0.6;
+      const tower = o.dyn.mh <= d.mh + 1 && d.he - top >= 6 && oArea >= area * 1.2;
+      if (stacked || tower) cuts.push(top);
     }
     cuts.sort((p, q) => p - q);
     const cut = [d.mh];
-    for (const c of cuts) if (c - cut[cut.length - 1] > 1) cut.push(c);
+    for (const c of cuts) if (c - cut[cut.length - 1] > 2 && cut.length < 5) cut.push(c);
     cut.push(d.he);
     d.cut = cut;
   }
@@ -470,7 +510,6 @@ function prepGroup(g) {
 }
 
 const TILE_MARGIN = 90;
-const MAT = typeof DOMMatrix !== 'undefined' ? new DOMMatrix() : null;
 
 // Buildings and trees close to the camera, drawn every frame so that walls and crowns lean with the
 // view (see MapRenderer.view). Everything is drawn as single simple shapes, one fill each: thousands
@@ -487,6 +526,11 @@ export class BuildingLayer {
     this.vis = [];
     this.stats = { buildings: 0, trees: 0 };
     this.windows = true;
+    // 2: windows on every wall big enough to show them and roof outlines, 1: windows on large walls
+    // only, 0: none. Set by the renderer from its `detail`.
+    this.quality = 2;
+    this.batch = true;
+    this.quads = new Float32Array(64 * 8);
     this.groups = new Map(); // id of a building -> its parts as one thing to draw
     this.frame = 0;
     this.sections = [];
@@ -718,59 +762,67 @@ export class BuildingLayer {
         return dq - dp;
       });
     }
-    // ---- walls: one quad each, plus a window texture mapped onto the quad
+    // ---- walls: one quad each, plus a piece of the window sheet drawn onto it
     let win = null;
-    if (this.windows && d.win && z >= 5.5 && MAT) {
+    const q = this.quality;
+    if (this.windows && q > 0 && d.win && z >= 5.5) {
       const set = this.tex.windows[d.winTex];
       win = d.bay * z >= 34 ? set.big : set.small;
     }
     const floors = hi - lo < d.he - d.mh - 0.5 ? Math.max(1, Math.round((d.floors * (hi - lo)) / (d.he - d.mh))) : d.floors;
-    for (let k = 0; k < vis.length; k++) {
+    const n = vis.length;
+    if (this.quads.length < n * 8) this.quads = new Float32Array(n * 16);
+    const Q = this.quads; // the wall quads on screen: a0, b0, b1, a1
+    for (let k = 0; k < n; k++) {
       const i = vis[k];
-      const a0x = E[i] * A0 + B0x;
-      const a0y = E[i + 1] * A0 + B0y;
-      const b0x = E[i + 2] * A0 + B0x;
-      const b0y = E[i + 3] * A0 + B0y;
-      const a1x = E[i] * A1 + B1x;
-      const a1y = E[i + 1] * A1 + B1y;
-      const b1x = E[i + 2] * A1 + B1x;
-      const b1y = E[i + 3] * A1 + B1y;
+      Q[k * 8] = E[i] * A0 + B0x;
+      Q[k * 8 + 1] = E[i + 1] * A0 + B0y;
+      Q[k * 8 + 2] = E[i + 2] * A0 + B0x;
+      Q[k * 8 + 3] = E[i + 3] * A0 + B0y;
+      Q[k * 8 + 4] = E[i + 2] * A1 + B1x;
+      Q[k * 8 + 5] = E[i + 3] * A1 + B1y;
+      Q[k * 8 + 6] = E[i] * A1 + B1x;
+      Q[k * 8 + 7] = E[i + 1] * A1 + B1y;
+    }
+    // Walls are filled in runs and the windows of a run drawn after it: runs of one kind of drawing,
+    // which the browser sends to the graphics card in a batch. (Wall, windows, wall, windows cannot be
+    // batched, and was the costliest thing in a frame.) A run ends where the next wall would cover one
+    // already in it, so that no wall's windows land on a wall in front of it; the walls of a convex
+    // building never cover each other and make one run.
+    const runs = win && this.batch;
+    let start = 0;
+    for (let k = 0; k < n; k++) {
+      if (runs && !d.convex) {
+        for (let j = start; j < k; j++)
+          if (quadsOverlap(Q, j, k)) {
+            this.wallWindows(ctx, d, win, vis, start, k, floors, z, q);
+            start = k;
+            break;
+          }
+      }
+      const o = k * 8;
       // grow the quad by about half a pixel so neighbouring faces overlap instead of leaving hairlines
-      let ex = b0x - a0x;
-      let ey = b0y - a0y;
+      let ex = Q[o + 2] - Q[o];
+      let ey = Q[o + 3] - Q[o + 1];
       const el = Math.hypot(ex, ey) || 1;
       ex *= 0.6 / el;
       ey *= 0.6 / el;
-      let ux = a1x - a0x;
-      let uy = a1y - a0y;
-      const hp = Math.hypot(ux, uy);
-      const ul = hp || 1;
+      let ux = Q[o + 6] - Q[o];
+      let uy = Q[o + 7] - Q[o + 1];
+      const ul = Math.hypot(ux, uy) || 1;
       ux *= 0.7 / ul;
       uy *= 0.7 / ul;
       ctx.beginPath();
-      ctx.moveTo(a0x - ex, a0y - ey);
-      ctx.lineTo(b0x + ex, b0y + ey);
-      ctx.lineTo(b1x + ex + ux, b1y + ey + uy);
-      ctx.lineTo(a1x - ex + ux, a1y - ey + uy);
+      ctx.moveTo(Q[o] - ex, Q[o + 1] - ey);
+      ctx.lineTo(Q[o + 2] + ex, Q[o + 3] + ey);
+      ctx.lineTo(Q[o + 4] + ex + ux, Q[o + 5] + ey + uy);
+      ctx.lineTo(Q[o + 6] - ex + ux, Q[o + 7] - ey + uy);
       ctx.closePath();
-      ctx.fillStyle = d.cols[i / 6];
+      ctx.fillStyle = d.cols[vis[k] / 6];
       ctx.fill();
-      if (win && hp >= 5 * Math.min(floors, 3)) {
-        const lenM = d.elen[i / 6];
-        if (lenM < 2.2) continue;
-        const bays = Math.max(1, Math.round(lenM / d.bay));
-        const c = win.cell;
-        MAT.a = (b0x - a0x) / (bays * c);
-        MAT.b = (b0y - a0y) / (bays * c);
-        MAT.c = (a1x - a0x) / (floors * c);
-        MAT.d = (a1y - a0y) / (floors * c);
-        MAT.e = a0x;
-        MAT.f = a0y;
-        win.pat.setTransform(MAT);
-        ctx.fillStyle = win.pat;
-        ctx.fill();
-      }
+      if (win && !runs) this.wallWindows(ctx, d, win, vis, k, k + 1, floors, z, q);
     }
+    if (runs && n) this.wallWindows(ctx, d, win, vis, start, n, floors, z, q);
     if (!top) return;
     // ---- roof
     const roof = d.roof;
@@ -780,9 +832,11 @@ export class BuildingLayer {
       ctx.setTransform(A1, 0, 0, A1, E1x, E1y);
       ctx.fillStyle = d.roofCol;
       ctx.fill(d.roofPath);
-      ctx.lineWidth = 0.38;
-      ctx.strokeStyle = d.roofEdge;
-      for (const rp of d.ringPaths) ctx.stroke(rp);
+      if (this.quality >= 2) {
+        ctx.lineWidth = 0.38;
+        ctx.strokeStyle = d.roofEdge;
+        for (const rp of d.ringPaths) ctx.stroke(rp);
+      }
       if (d.units && z >= 4.5) {
         const u = d.units;
         for (let i = 0; i < u.length; i += 4) {
@@ -805,9 +859,6 @@ export class BuildingLayer {
     ctx.setTransform(A1, 0, 0, A1, E1x, E1y);
     ctx.fillStyle = d.roofDark;
     ctx.fill(d.roofPath);
-    ctx.lineWidth = 0.2;
-    ctx.strokeStyle = d.roofEdge;
-    for (const rp of d.ringPaths) ctx.stroke(rp);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (roof.levels) {
       // a dome: the outline itself, smaller and lighter level by level
@@ -826,7 +877,7 @@ export class BuildingLayer {
     const DA = A2 - A1;
     const DBx = B2x - E1x;
     const DBy = B2y - E1y;
-    if (roof.skirts) {
+    if (roof.skirts && roof.rh * z >= 20) {
       // gable ends and the high walls of a lean-to roof, where they face the viewer
       for (const f of roof.skirts) {
         const p = f.p;
@@ -870,7 +921,36 @@ export class BuildingLayer {
     if (d.cross) this.cross(ctx, d, v);
   }
 
-  // A gilded cross standing on the top of a spire or dome.
+  // Windows of the walls k0..k1-1 of the quads laid out by body().
+  wallWindows(ctx, d, win, vis, k0, k1, floors, z, q) {
+    const Q = this.quads;
+    const c = win.cell;
+    let any = false;
+    for (let k = k0; k < k1; k++) {
+      const o = k * 8;
+      const ux = Q[o + 6] - Q[o];
+      const uy = Q[o + 7] - Q[o + 1];
+      const hp = Math.hypot(ux, uy); // height of the wall on screen
+      if (hp < 5 * Math.min(floors, 3)) continue;
+      const lenM = d.elen[vis[k] / 6];
+      if (lenM < 2.2 || lenM * z < 18 || (q < 2 && (lenM * z < 70 || hp < 24))) continue;
+      const bays = Math.max(1, Math.round(lenM / d.bay));
+      // the wall as a grid of bays by storeys, and the piece of the window sheet for it drawn in
+      ctx.setTransform((Q[o + 2] - Q[o]) / (bays * c), (Q[o + 3] - Q[o + 1]) / (bays * c), ux / (floors * c), uy / (floors * c), Q[o], Q[o + 1]);
+      any = true;
+      for (let oy = 0; oy < floors; oy += WIN_NY) {
+        const nh = Math.min(WIN_NY, floors - oy);
+        for (let ox = 0; ox < bays; ox += WIN_NX) {
+          const nw = Math.min(WIN_NX, bays - ox);
+          ctx.drawImage(win.sheet, 0, 0, nw * c, nh * c, ox * c, oy * c, nw * c, nh * c);
+        }
+      }
+    }
+    if (any) ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  // A gilded cross standing on the top of a spire or dome: two bars, each a dark one with a gold one
+  // on it. Filled shapes, not strokes -- strokes are slow here.
   cross(ctx, d, v) {
     const { z, W, H, vx, vy, cx, cy, Hc } = v;
     const x = d.ox + d.roof.cx;
@@ -884,17 +964,29 @@ export class BuildingLayer {
     const b = at(x, d.h + size);
     const l = at(x - size * 0.3, d.h + size * 0.68);
     const r = at(x + size * 0.3, d.h + size * 0.68);
-    ctx.lineCap = 'round';
-    for (const [w, col] of [[0.34, 'rgba(40,34,20,0.75)'], [0.2, '#e6c75a']]) {
-      ctx.strokeStyle = col;
-      ctx.lineWidth = Math.max(1.2, w * z);
+    const bar = (p, q, hw) => {
+      let nx = q[1] - p[1];
+      let ny = p[0] - q[0];
+      const n = Math.hypot(nx, ny) || 1;
+      nx = (nx / n) * hw;
+      ny = (ny / n) * hw;
+      // a little longer than the line, so the ends are covered too
+      const ex = (-ny / hw) * hw * 0.7;
+      const ey = (nx / hw) * hw * 0.7;
       ctx.beginPath();
-      ctx.moveTo(a[0], a[1]);
-      ctx.lineTo(b[0], b[1]);
-      ctx.moveTo(l[0], l[1]);
-      ctx.lineTo(r[0], r[1]);
-      ctx.stroke();
-    }
-    ctx.lineCap = 'butt';
+      ctx.moveTo(p[0] + nx - ex, p[1] + ny - ey);
+      ctx.lineTo(q[0] + nx + ex, q[1] + ny + ey);
+      ctx.lineTo(q[0] - nx + ex, q[1] - ny + ey);
+      ctx.lineTo(p[0] - nx - ex, p[1] - ny - ey);
+      ctx.closePath();
+      ctx.fill();
+    };
+    const hw = Math.max(0.6, 0.1 * z);
+    ctx.fillStyle = 'rgba(40,34,20,0.75)';
+    bar(a, b, hw + 0.7);
+    bar(l, r, hw + 0.7);
+    ctx.fillStyle = '#e6c75a';
+    bar(a, b, hw);
+    bar(l, r, hw);
   }
 }

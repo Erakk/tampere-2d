@@ -248,6 +248,22 @@ Where OpenStreetMap has only a flat outline, `tools/lib/landmarks.mjs` adds hand
 onion domes of the Orthodox church, the tower of Messukylä church, the cabin of the Pispala shot tower, the
 gallery of the Pyynikki look-out tower. They are stylised, not surveyed.
 
+### Frame rate
+
+Close up, buildings and tree crowns are drawn every frame so that they lean with the camera, and that is most of
+the cost of a frame; the busiest view in the city is Keskustori. What keeps it fast:
+
+- The walls of a building are filled in runs and their windows drawn after each run, from one prepared sheet of
+  windows per building type. The browser sends such runs to the graphics card in batches; wall, windows, wall,
+  windows it cannot batch. A run ends where the next wall would cover one already in it.
+- The parts of a multi-part building are cut into sections only where that changes the picture (see Landmarks).
+- Place and street names are drawn once each and kept as small pictures.
+- `MapRenderer.detail` runs from 3 (everything) to 0: 2 keeps windows on large walls only and drops roof outlines,
+  1 has no windows, 0 takes buildings from baked tiles with a fixed lean, as the zoomed-out view does. The game
+  lowers it a step when frames keep arriving late and raises it again when they are on time, waiting longer each
+  time a raise turns out to be too much. The counter in the corner shows the true frame rate, and the detail level
+  when it is not full.
+
 ### Lanes and widths
 
 OpenStreetMap gives lanes piece by piece: two lanes, three where a turn lane starts, two again after the junction,

@@ -74,6 +74,14 @@ export class MapRenderer {
     this.maxRaster = 260;
     this.maxBakesPerFrame = 3;
     this.showLabels = true;
+    // How much is drawn of the buildings near the camera, 3 (everything) down to 0:
+    //   3  windows on every wall that can show them, roof outlines
+    //   2  windows on large walls only, no roof outlines
+    //   1  no windows
+    //   0  buildings come from baked tiles with a fixed lean, as they do when zoomed out
+    // The game lowers it when frames arrive late (the pace keeper in main.js).
+    this.detail = 3;
+    this.labelSprites = new Map();
     this.bakeBudget = 9;
     this.stats = { bakes: 0, bakeMs: 0, raster: 0, lod: 0, decks: 0 };
     this.grain = this.ctx.createPattern(this.tex.grainCanvas, 'repeat');
@@ -527,7 +535,8 @@ export class MapRenderer {
         hooks.deck(ctx, v);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
       }
-      if (L >= 3) this.buildings.draw(ctx, v, true);
+      this.buildings.quality = Math.max(0, this.detail - 1);
+      if (L >= 3 && this.detail > 0) this.buildings.draw(ctx, v, true);
       else {
         this.drawTiles(v, L, OVER, missing);
         this.buildings.stats.buildings = 0;
@@ -553,28 +562,48 @@ export class MapRenderer {
   }
 
   // ------------------------------------------------------------------ labels
+  // A label as a small picture, drawn once in the current font and kept: measuring and drawing
+  // outlined text for every label in every frame is slow.
+  labelSprite(ctx, text, style) {
+    const key = ctx.font + style[0] + text;
+    let s = this.labelSprites.get(key);
+    if (!s) {
+      const w = ctx.measureText(text).width;
+      const pad = Math.ceil(ctx.lineWidth) + 2;
+      const cv = document.createElement('canvas');
+      cv.width = Math.ceil(w) + pad * 2;
+      cv.height = Math.ceil(parseFloat(ctx.font.match(/([0-9.]+)px/)[1]) * 1.5) + pad * 2;
+      const c = cv.getContext('2d');
+      c.font = ctx.font;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.lineJoin = 'round';
+      c.lineWidth = ctx.lineWidth;
+      c.strokeStyle = style[1];
+      c.strokeText(text, cv.width / 2, cv.height / 2);
+      c.fillStyle = style[0];
+      c.fillText(text, cv.width / 2, cv.height / 2);
+      s = { cv, w };
+      if (this.labelSprites.size > 700) this.labelSprites.delete(this.labelSprites.keys().next().value);
+      this.labelSprites.set(key, s);
+    }
+    return s;
+  }
   place(ctx, text, x, y, size, style, v, angle = 0) {
-    const w = ctx.measureText(text).width;
+    const s = this.labelSprite(ctx, text, style);
+    const w = s.w;
     const h = size * 1.2;
     const box = angle ? [x - w / 2, y - w / 2, x + w / 2, y + w / 2] : [x - w / 2 - 4, y - h / 2 - 2, x + w / 2 + 4, y + h / 2 + 2];
     if (box[2] < 0 || box[0] > v.W || box[3] < 0 || box[1] > v.H) return false;
     for (const o of this.labelBoxes) if (!(box[2] < o[0] || box[0] > o[2] || box[3] < o[1] || box[1] > o[3])) return false;
     this.labelBoxes.push(box);
     if (angle) {
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(angle);
-      ctx.strokeStyle = style[1];
-      ctx.strokeText(text, 0, 0);
-      ctx.fillStyle = style[0];
-      ctx.fillText(text, 0, 0);
-      ctx.restore();
-    } else {
-      ctx.strokeStyle = style[1];
-      ctx.strokeText(text, x, y);
-      ctx.fillStyle = style[0];
-      ctx.fillText(text, x, y);
-    }
+      const ca = Math.cos(angle);
+      const sa = Math.sin(angle);
+      ctx.setTransform(ca, sa, -sa, ca, x, y);
+      ctx.drawImage(s.cv, -s.cv.width / 2, -s.cv.height / 2);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    } else ctx.drawImage(s.cv, Math.round(x - s.cv.width / 2), Math.round(y - s.cv.height / 2));
     return true;
   }
 
@@ -652,7 +681,7 @@ export class MapRenderer {
     }
     // street names
     if (zc >= 2.3 && L >= 1) {
-      const px = Math.max(10.5, Math.min(14, zc * 1.5));
+      const px = Math.round(Math.max(10.5, Math.min(14, zc * 1.5)) * 2) / 2; // in half pixels: the labels are kept as pictures
       font(px, 600);
       const seen = new Set();
       const b = this.data.bounds;
@@ -694,7 +723,7 @@ export class MapRenderer {
             const x = sx(c.x);
             const y = sy(c.y);
             if (x < 40 || x > v.W - 40 || y < 20 || y > v.H - 20) continue;
-            if (c.len * v.z < ctx.measureText(c.n).width * 0.9) continue;
+            if (c.len * v.z < this.labelSprite(ctx, c.n, WHITE).w * 0.9) continue;
             if (this.place(ctx, c.n, x, y, px * d, WHITE, v, c.a)) seen.add(c.n);
           }
         }

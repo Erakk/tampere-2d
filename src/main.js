@@ -874,8 +874,8 @@ async function boot() {
   let hudT = 0;
   let fpsAcc = 0;
   let fpsN = 0;
-  function hud(dt) {
-    fpsAcc += dt;
+  function hud(dt, real) {
+    fpsAcc += real; // the time that really passed: the step is capped, and would never show under 20 fps
     fpsN++;
     hudT -= dt;
     if (hudT > 0) return;
@@ -893,7 +893,7 @@ async function boot() {
     $('mode').textContent = mode === 'map' ? 'Map' : (veh ? VEHICLE_KINDS[veh.type].name : player.running ? 'Running' : 'On foot') + where;
     $('speed').style.display = veh && mode === 'play' ? '' : 'none';
     $('speed').firstChild.textContent = veh ? (Math.abs(veh.v) * 3.6).toFixed(0) : '0';
-    const fps = `${(fpsN / fpsAcc).toFixed(0)} fps`;
+    const fps = `${(fpsN / fpsAcc).toFixed(0)} fps${R.detail < 3 ? ` · detail ${R.detail + 1}/4` : ''}`;
     $('fps').textContent = touchUI ? fps : `${fps} · ${R.cam.zoom.toFixed(2)} px/m · ${traffic.stats.cars} cars · ${traffic.stats.peds} people · ${traffic.stats.trams} trams`;
     // the buttons on a touch screen follow what the player is doing
     document.body.classList.toggle('driving', !!veh && mode === 'play');
@@ -918,14 +918,47 @@ async function boot() {
   $('boot').style.display = 'none';
   const statics = [];
   let last = performance.now();
+  // Keeps the game smooth on a slower machine or in a heavy spot. When frames keep arriving late the
+  // buildings are drawn in less detail, a step at a time (see MapRenderer.detail); the detail comes
+  // back when frames are on time again, and stays away longer each time that turns out to be too much.
+  const pace = { best: 40, sum: 0, n: 0, late: 0, good: 0, wait: 10, raised: -1e9 };
+  function keepPace(ms, now) {
+    if (ms > 250 || data.pending > 0 || R.pendingBakes > 0) return; // loading or away, not slowness
+    pace.sum += ms;
+    if (++pace.n < 45) return;
+    const avg = pace.sum / pace.n;
+    pace.sum = pace.n = 0;
+    pace.best = Math.min(pace.best + 0.05, avg, 40); // the fastest it has run lately; creeps up to re-learn it
+    // on time means the screen's own rate, taken to be 50 to 60 a second: a faster screen is not a
+    // reason to give up detail, and a machine that never gets there should still try
+    const due = clamp(pace.best, 16.7, 20);
+    if (avg > due * 1.3) {
+      pace.good = 0;
+      if (++pace.late >= 2 && R.detail > 0) {
+        R.detail--;
+        pace.late = 0;
+        if (now - pace.raised < 8000) pace.wait = Math.min(pace.wait * 2, 300); // coming back was too much
+      }
+    } else {
+      pace.late = 0;
+      if (avg <= due * 1.12) pace.good += (avg * 45) / 1000;
+      if (pace.good >= pace.wait && R.detail < 3) {
+        R.detail++;
+        pace.good = 0;
+        pace.raised = now;
+      }
+    }
+  }
   function frame(now) {
-    const dt = Math.min(0.05, (now - last) / 1000);
+    const real = now - last;
+    const dt = Math.min(0.05, real / 1000);
     last = now;
-    tick(dt);
+    keepPace(real, now);
+    tick(dt, real / 1000);
     requestAnimationFrame(frame);
   }
   // one step of the whole game; also callable by hand (tampere.step) for tests and experiments
-  function tick(dt) {
+  function tick(dt, real = dt) {
     update(dt);
     R.focus = mode === 'play' ? player : null;
     R.focusLevel = levelNow();
@@ -944,9 +977,10 @@ async function boot() {
       );
     }
     R.render(hooks);
-    hud(dt);
+    hud(dt, real);
   }
   window.tampere.step = tick;
+  window.tampere.keepPace = keepPace; // for tests: feed it frame times
   window.tampere.keys = keys;
   pendingPlace = { x: player.x, y: player.y };
   if (mode === 'play') banner(touchUI ? 'Welcome to Tampere — the stick moves you, ENTER next to any vehicle takes it' : 'Welcome to Tampere — WASD to move, E next to any vehicle to take it, M for the map', 7000);
