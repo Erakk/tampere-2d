@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tampere 2D</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1c2126; font-family: "Segoe UI", system-ui, sans-serif; color: #f2f4f5; }
+  #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: default; touch-action: none; }
+  .panel { position: absolute; background: rgba(20, 26, 34, 0.86); border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; box-shadow: 0 4px 14px rgba(0,0,0,0.3); }
+  #where { left: 14px; top: 14px; padding: 10px 14px 10px; min-width: 210px; pointer-events: none; }
+  #street { font-size: 19px; font-weight: 700; letter-spacing: 0.2px; }
+  #district { font-size: 13px; opacity: 0.82; margin-top: 2px; }
+  #coords { font-size: 11px; opacity: 0.55; margin-top: 5px; font-variant-numeric: tabular-nums; }
+  #status { right: 14px; top: 14px; padding: 9px 13px; text-align: right; pointer-events: none; }
+  #mode { font-size: 13px; font-weight: 600; }
+  #speed { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  #speed small { font-size: 12px; font-weight: 600; opacity: 0.7; margin-left: 3px; }
+  #fps { font-size: 11px; opacity: 0.55; font-variant-numeric: tabular-nums; }
+  #mini { left: 14px; bottom: 14px; padding: 5px; cursor: pointer; line-height: 0; }
+  #mini canvas { border-radius: 6px; display: block; }
+  #help { right: 14px; bottom: 14px; padding: 10px 13px; font-size: 12px; line-height: 1.55; max-width: 290px; }
+  #help b { display: inline-block; min-width: 86px; font-weight: 600; color: #ffd98a; }
+  #help .attr { margin-top: 7px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.14); opacity: 0.7; font-size: 11px; }
+  #help a { color: #a9d4ff; }
+  #help.min .keys { display: none; }
+  #jump { left: 50%; top: 14px; transform: translateX(-50%); padding: 6px 8px; display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 62vw; }
+  #jump button, #tools button { font: inherit; font-size: 12px; font-weight: 600; color: #f2f4f5; background: rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.16); border-radius: 7px; padding: 4px 9px; cursor: pointer; }
+  #jump button:hover, #tools button:hover { background: rgba(255,255,255,0.2); }
+  #tools { right: 14px; top: 96px; padding: 6px; display: flex; flex-direction: column; gap: 5px; }
+  #tools button.on { background: rgba(255, 201, 92, 0.3); border-color: rgba(255, 201, 92, 0.6); }
+  #loading { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); padding: 6px 14px; font-size: 12px; font-weight: 600; opacity: 0; transition: opacity 0.25s; pointer-events: none; }
+  #loading.on { opacity: 1; }
+  #hint { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); padding: 7px 16px; font-size: 14px; font-weight: 700; color: #ffd98a; opacity: 0; transition: opacity 0.15s; pointer-events: none; white-space: nowrap; }
+  #hint.on { opacity: 1; }
+  #banner { position: absolute; left: 50%; top: 74px; transform: translateX(-50%); padding: 7px 16px; font-size: 13px; font-weight: 600; opacity: 0; transition: opacity 0.3s; pointer-events: none; white-space: nowrap; }
+  #banner.on { opacity: 1; }
+  #boot { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 10px; background: #1c2126; font-size: 15px; }
+  #boot h1 { font-size: 34px; margin: 0; letter-spacing: 1px; }
+  #boot .err { color: #ffb4a8; max-width: 620px; text-align: center; line-height: 1.5; }
+  @media (max-width: 1100px) { #jump { display: none; } }
+  @media (max-width: 820px), (max-height: 560px) {
+    #help .keys { display: none; }
+    #mini canvas { width: 150px; height: auto; }
+    #street { font-size: 15px; }
+    #where { min-width: 0; padding: 7px 10px; }
+    #coords { display: none; }
+    #tools { top: 78px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="where" class="panel"><div id="street">&nbsp;</div><div id="district">&nbsp;</div><div id="coords"></div></div>
+<div id="jump" class="panel"></div>
+<div id="status" class="panel"><div id="mode">On foot</div><div id="speed">0<small>km/h</small></div><div id="fps"></div></div>
+<div id="tools" class="panel">
+  <button id="bMap" title="M">Map</button>
+  <button id="bLabels" class="on" title="L">Labels</button>
+  <button id="bTilt" class="on" title="P">3D lean</button>
+  <button id="bTraffic" class="on" title="T">Traffic</button>
+</div>
+<div id="mini" class="panel" title="Open the map (M)"><canvas id="minimap" width="230" height="201"></canvas></div>
+<div id="help" class="panel">
+  <div class="keys">
+    <div><b>W A S D</b> walk / drive</div>
+    <div><b>Shift</b> run &nbsp;·&nbsp; <b style="min-width:0">Space</b> handbrake</div>
+    <div><b>E</b> take any vehicle / get out</div>
+    <div><b>C</b> bring your last vehicle to you</div>
+    <div><b>Mouse wheel</b> zoom</div>
+    <div><b>M</b> map — click to travel there</div>
+    <div><b>L</b> labels &nbsp;·&nbsp; <b style="min-width:0">P</b> 3D lean &nbsp;·&nbsp; <b style="min-width:0">T</b> traffic &nbsp;·&nbsp; <b style="min-width:0">H</b> hide</div>
+  </div>
+  <div class="attr">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>
+</div>
+<div id="hint" class="panel"></div>
+<div id="loading" class="panel">Loading map…</div>
+<div id="banner" class="panel"></div>
+<div id="boot"><h1>TAMPERE 2D</h1><div id="bootmsg">Loading the city…</div></div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,86 @@
+{
+ "name": "Tampere 2D map",
+ "version": 1,
+ "attribution": "Map data © OpenStreetMap contributors (ODbL 1.0) — https://www.openstreetmap.org/copyright",
+ "dataTimestamp": "2026-11-27T02:00:36Z",
+ "built": "2026-11-28T20:17:15.158Z",
+ "units": "metres; x grows east, y grows south; origin (0,0) = Keskustori",
+ "projection": {
+  "type": "transverse-mercator",
+  "ellipsoid": "GRS80",
+  "lat0": 61.4981,
+  "lon0": 23.761,
+  "k0": 1
+ },
+ "bounds": {
+  "minX": -7680,
+  "minY": -5632,
+  "maxX": 8704,
+  "maxY": 8704
+ },
+ "lonLatBounds": {
+  "w": 23.616562701254516,
+  "e": 23.924695517787384,
+  "s": 61.41989530833548,
+  "n": 61.548563041144604
+ },
+ "hi": {
+  "tileSize": 512,
+  "nx": 32,
+  "ny": 28,
+  "dir": "hi",
+  "coordScale": 0.1
+ },
+ "lo": {
+  "tileSize": 2048,
+  "nx": 8,
+  "ny": 7,
+  "dir": "lo",
+  "coordScale": 0.1
+ },
+ "surface": {
+  "cell": 2,
+  "size": 256,
+  "codes": {
+   "0": "none",
+   "1": "grass",
+   "2": "forest",
+   "3": "scrub",
+   "4": "park",
+   "5": "field",
+   "6": "wetland",
+   "7": "rock",
+   "8": "sand",
+   "9": "water",
+   "10": "yard",
+   "11": "paved",
+   "12": "road",
+   "13": "path_paved",
+   "14": "path_soft",
+   "15": "rail",
+   "16": "building",
+   "17": "sport",
+   "18": "cemetery",
+   "19": "industrial",
+   "20": "deck",
+   "21": "commercial"
+  }
+ },
+ "treeTypes": [
+  "broadleaf",
+  "birch",
+  "spruce",
+  "pine",
+  "bush"
+ ],
+ "counts": {
+  "buildings": 46408,
+  "buildingParts": 2425,
+  "roads": 61008,
+  "rails": 1116,
+  "areas": 36589,
+  "trees": 1817910,
+  "points": 42004,
+  "pois": 3741
+ }
+}

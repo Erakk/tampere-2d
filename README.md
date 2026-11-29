@@ -1,0 +1,232 @@
+# Tampere 2D
+
+A real-scale, playable 2D map of Tampere, Finland, built from OpenStreetMap data, with a
+browser renderer and a small walk/drive demo on top.
+
+- **1 map unit = 1 metre.** The map covers 16.4 km × 14.3 km: the centre, Pispala, Pyynikki,
+  Särkänniemi, Kaleva, Hatanpää, Lielahti, Tesoma, Kaukajärvi, Hervanta, Vuores and the lakes around them.
+- **46 000 buildings** with real footprints and heights, drawn with leaning walls, windows and
+  roof shapes rather than flat roofs. Landmarks (Näsinneula, the cathedral, Aleksanteri and Kaleva
+  churches, Nokia Arena, Finlayson, the railway station …) have their own colours.
+- **61 000 roads and paths** with lane markings, zebra crossings, bridges, tunnels, tram and
+  railway tracks; 20 000 mapped parking bays with parked cars; 1.8 million trees; street lamps,
+  benches, fences, hedges, piers, sports pitches, cliffs.
+- **Traffic:** cars, vans, buses and trucks drive the real road network with somewhere to go: they stop at red
+  lights, give way to bigger roads and to traffic on roundabouts, brake for you and steer around a car left in the road.
+  Pedestrians walk the footpaths and wait at the kerb for a gap; red trams run on the tram tracks and call at the stops.
+- **Any vehicle can be yours:** walk up to a parked car, or one standing in traffic, and take it. Hit one hard enough
+  and it is knocked loose. Forests can be walked through but not driven through, and tree trunks are solid for vehicles.
+- Game-ready extras: a surface grid (road / grass / water / building …) for physics, building
+  collision, street and district names, 572 landmarks, 3 700 named places of interest and a
+  drivable road network graph.
+
+## Run it
+
+Double-click **`start.bat`**. It starts a tiny local server and opens <http://localhost:5173/>.
+(Or run `node tools/serve.mjs 5173 --open`. Node.js is the only requirement; there is nothing to install.)
+
+Opening `index.html` straight from disk does not work, because browsers block file loading there.
+
+### Controls
+
+| Key | Action |
+| --- | --- |
+| W A S D / arrows | walk, or drive when in the car |
+| Shift | run |
+| E | take the vehicle you are standing next to (yours, a parked one, or one stopped in traffic) / get out |
+| C | bring the last vehicle you drove to you |
+| Space | handbrake |
+| Mouse wheel | zoom (from the whole city down to street level) |
+| M | map view: drag to pan, click anywhere to travel there |
+| L / P / T / H | labels / 3D lean / traffic on-off / hide the help box |
+
+The buttons along the top jump to well-known places. A link such as
+`http://localhost:5173/#x=-943&y=-764&z=5` opens at a given position (metres from Keskustori) and zoom;
+add `&m=map` for the free camera and `&ui=0` to hide the HUD (handy for screenshots).
+
+## Layout
+
+```
+index.html, src/main.js     the demo (player, car, HUD, minimap)
+src/mapdata.js              tile loading + world queries (surface, collision, street names)
+src/renderer.js             camera, cached ground tiles, labels
+src/ground.js               ground painter: terrain, water, roads, rails, props, shadows
+src/buildings.js            leaning buildings, roofs, windows, layered tree crowns
+src/traffic.js              ambient cars, buses, trams and pedestrians around a focus point
+src/vehicles.js             vehicle kinds and handling, sprite drawing, the cars in the parking bays
+src/style.js                palette and landmark colours — change the look here
+src/textures.js, sprites.js procedural textures, tree/car/person sprites (no image files)
+examples/minimal.html       40-line example of using the engine in your own page
+map/                        the built map (89 MB) — this is the reusable asset
+tools/                      build pipeline and the local server
+data/raw/                   downloaded OpenStreetMap extract (only needed for rebuilding; not in the repository)
+```
+
+## Using the map in your own game
+
+```js
+import { MapData, SURF } from './src/mapdata.js';
+import { MapRenderer } from './src/renderer.js';
+
+const data = await new MapData('map/').load();
+const map = new MapRenderer(canvas, data);
+map.cam.x = 0; map.cam.y = 0;   // metres; (0, 0) is Keskustori, x east, y south
+map.cam.zoom = 8;               // screen pixels per metre
+
+function frame() {
+  map.render({
+    ground(ctx) { map.applyWorld(ctx); /* sprites on the ground, in metres: under bridges, roofs and tree crowns */ },
+    deck(ctx) { map.applyWorld(ctx); /* sprites that are up on a bridge deck */ },
+    tunnel(ctx) { map.applyWorld(ctx); /* sprites inside a tunnel; only called while map.underground is true */ },
+    overlay(ctx, view) { /* HUD-like things in screen pixels */ },
+  });
+  requestAnimationFrame(frame);
+}
+```
+
+All four hooks are optional.
+
+Useful calls:
+
+| Call | What it gives you |
+| --- | --- |
+| `data.surfaceAt(x, y)` | surface code at a point (`SURF.ROAD`, `SURF.WATER`, `SURF.GRASS` …), 2 m resolution |
+| `data.collide(pos, radius)` | pushes a circle out of building walls, returns `true` on contact (archways stay passable) |
+| `data.roadAt(x, y)` | nearest named street: `{ name, kind, maxspeed }` |
+| `data.placeNear(x, y)` | nearest district |
+| `data.buildingsNear(x, y, r)` | building records around a point |
+| `data.landmarks`, `data.places` | named landmarks and districts/lakes/parks with positions |
+| `map.screenToWorld(px, py)` / `map.worldToScreen(x, y)` | coordinate conversion |
+| `data.updateLevel(state, x, y, dirX, dirY)` | keeps `state.level` up to date after a move: 0 ground, 1 on an overpass, -1 in a tunnel (see below) |
+| `data.constrainLevel(state, pos, radius)` | keeps a circle between the railings of the bridge / walls of the tunnel it is on |
+| `data.snapLevel(state, x, y)` | after placing something directly (spawn, teleport): puts it on the deck if there is one at that spot |
+| `data.treeCollide(pos, radius)` | pushes a circle out of tree trunks (use it for vehicles; `SURF.FOREST` marks ground vehicles should not enter) |
+| `map.setLean(false)` | strict top-down view without the 3D lean |
+| `map.focus = { x, y }`, `map.focusLevel` | buildings, tree crowns and bridge decks that would hide this point (your player) turn see-through |
+| `map.underground = true` | tunnel view: the surface is dimmed and the tunnels with their traffic are shown |
+| `map.tilt`, `map.camHeight` | strength of the lean (`tilt / camHeight` metres of wall shown per metre of height) |
+| `map.overview()` | the whole city as one small canvas, for minimaps |
+
+### Bridges and tunnels
+
+Roads that cross at different heights are not junctions. Anything that moves carries a small state object,
+`{ level: 0, id: 0 }` (add `car: true` for vehicles; `updateLevel` keeps a few notes of its own in it). Call
+`data.updateLevel` after each move. The level changes only where the street really runs onto a bridge or into a
+tunnel: come along the street and you are on level 1 for the whole deck -- every lane, tram track and pavement, out to
+the railings -- and back on level 0 where the deck ends; cross the bridge's line from the side and you pass underneath
+on level 0. While the level is not 0, use `data.constrainLevel` instead of `data.collide`. Draw each sprite in the hook
+that matches its level.
+
+A long bridge or tunnel is a chain of pieces, and pieces at different heights can cross (the service tunnels
+across Rantatunneli, the ramps at Lakalaiva): the state remembers which height it is on, so a mover carries on from
+piece to piece and is not grabbed by one that merely passes above or below.
+
+`node tools/checklevels.mjs` drives and walks every bridge and tunnel of the built map with this same logic -- along
+it in both directions from the street that leads to it, a little inside each of its edges, across every joint between
+its pieces, and along every way that passes beneath or above it -- and lists the ones that do not behave like a road.
+`--near x,y[,radius]` lists the structures around a point.
+
+### Traffic
+
+```js
+import { Traffic } from './src/traffic.js';
+
+const traffic = new Traffic(data, { density: 1 });   // 0.3 = quiet night, 2 = rush hour
+await traffic.load();                                 // reads map/roadgraph.json
+
+// every frame:
+// the last two arguments let traffic react to the player and to vehicles standing about
+traffic.update(dt, player, map.view(), { x, y, a, v, inCar, lvl, len, wid }, standingVehicles);
+map.render({
+  ground(ctx, view) { map.applyWorld(ctx); traffic.draw(ctx, view, map.cam.zoom, 0); },   // street level
+  deck(ctx, view) { map.applyWorld(ctx); traffic.draw(ctx, view, map.cam.zoom, 1); },     // on overpasses
+  tunnel(ctx, view) { map.applyWorld(ctx); traffic.draw(ctx, view, map.cam.zoom, -1); },  // in tunnels
+});
+
+const hit = traffic.pushOut(pos, radius, level);   // keeps the player out of vehicles; returns the one touched
+const spec = traffic.take(hit);                    // remove a car from the traffic to drive or wreck it yourself
+```
+
+Vehicles and people only exist in a bubble around the focus point and appear outside the camera view.
+`src/vehicles.js` has the rest of what a driving game needs: `makeVehicle(spec)` turns that spec (or a parked car from
+`parkedCars(tile)`) into a drivable object, `VEHICLE_KINDS` holds top speed, acceleration and grip per kind, and
+`drawVehicle(ctx, view, vehicle, lights)` draws any of them from a shared sprite atlas.
+`traffic.cars`, `traffic.peds` and `traffic.trams` are plain arrays of objects with `x`, `y` and heading, if a game needs to inspect or draw them itself.
+Cars follow `map/roadgraph.json`; pedestrians and trams follow the footpaths and tram tracks of the loaded detail tiles.
+
+`tools/lib/projection.mjs` converts between map metres and GPS coordinates
+(`makeProjection(lat0, lon0).forward(lon, lat)` / `.inverse(x, y)`), so real-world positions can be placed on the map.
+
+### How it stays fast
+
+- Below 1.25 px/m everything, buildings included, is baked into cached ground tiles.
+- From 1.25 to 5 px/m (typical when driving fast) buildings and tree crowns come from a second, transparent tile
+  layer drawn above the vehicles, so nothing is redrawn as vector shapes per frame.
+- Above 5 px/m buildings and trees are drawn live and lean with the camera. They are drawn as single simple shapes
+  (one outline per fill, window grids as one texture per wall, all tree sprites from one atlas image). Browsers handle
+  thousands of those per frame, but compound paths and wide strokes are slow, so avoid them in per-frame drawing.
+
+## Map data format (`map/`)
+
+Plain JSON, independent of the renderer, so it can be loaded into any engine.
+
+- **`meta.json`** — bounds, projection, tile grids, surface codes, attribution.
+- **`hi/X_Y.json`** — 32 × 28 detail tiles of 512 m. Tile `X_Y` starts at
+  `(minX + X·512, minY + Y·512)`. Coordinates inside a tile are integers in **decimetres** from that corner.
+  - `areas` — ground cover polygons in draw order (`k`: `forest`, `water`, `park`, `residential`,
+    `parking`, `pitch` …), clipped to the tile with a 16 m overlap. `p` = rings; the first is the outline, the rest are holes.
+  - `roads` — whole centre lines: class `k` (`primary`, `residential`, `footway` …), width `w` in metres,
+    name `n`, lanes `ln`, one-way `ow`, bridge `br`, tunnel `tn` (2 = passage through a building), layer `ly`,
+    surface `sf` (`g` gravel, `d` dirt, `p` paving stones, `c` cobbles, `w` wood), speed limit `ms`.
+    `ov: 1` marks a bridge that other roads, paths or tracks pass beneath (an overpass), and every other bridge way on
+    the same slab. `fe` says which ends of an overpass or tunnel are open to the ordinary road (1 = start, 2 = end,
+    3 = both): the ends where an ordinary road joins. Other ends continue into the next overpass / tunnel way.
+  - `rails` — `rail` and `tram` centre lines (`ov` as for roads).
+  - `bld` — buildings: kind `k`, height `h` and base height `mh` in metres, levels `lv`, roof shape `rs`,
+    tagged colours `c` / `rc`, name `n`. `g: 1` marks a copy of a building whose home is a neighbouring tile;
+    `part: 1` marks 3D building parts, `hp: 1` an outline that is replaced by its parts when drawn.
+  - `trees` — flat list `x, y, crownRadius, type` (0 broadleaf, 1 birch, 2 spruce, 3 pine, 4 bush); `treesG` are neighbours' trees overlapping this tile.
+  - `lines` — fences, hedges, walls, streams, cliffs, piers. `pts` — lamps, crossings (with road angle `a` and width `w`), benches, bus stops … `pois` — named shops, restaurants, services.
+  - `surf` — 256 × 256 surface grid (2 m cells), run-length encoded as `code, count, code, count …`.
+- **`lo/X_Y.json`** — 8 × 7 simplified tiles of 2048 m for zoomed-out views (same structure, no trees or props).
+- **`roadgraph.json`** — the drivable network: `nodes` (`x, y` pairs in metres), `edges`
+  (`a`, `b` node indices, class, length, name, one-way, speed limit, roundabout `rb`, shape points `p`) and
+  `signals`, the indices of the junctions that have traffic lights.
+- **`landmarks.json`**, **`places.json`** — named landmarks and districts / lakes / parks / peaks, in metres.
+
+All polygon outlines have positive signed area in map coordinates (clockwise on screen), holes negative.
+
+## Rebuilding or enlarging the map
+
+1. Download `pirkanmaa.osm.pbf` from <https://download.openstreetmap.fr/extracts/europe/finland/>
+   into `data/raw/`. The folder is not kept in the repository (the files are over 50 MB each), so a
+   fresh clone needs this once; download again whenever you want fresher data.
+2. `node tools/extract.mjs` — cuts the Tampere area out of the regional file (about 6 s).
+3. `node --max-old-space-size=8000 tools/build.mjs` — writes `map/` (about 20 s).
+4. `node tools/checklevels.mjs` — checks that every bridge and tunnel can be driven like a road (about 10 s).
+
+The covered area is set in `tools/config.mjs` (`MIN_X`, `MIN_Y`, `TILES_X`, `TILES_Y`; keep the tile counts multiples of 4).
+Tag-to-map rules live in `tools/lib/classify.mjs`; tree density and the surface grid are in `tools/build.mjs`.
+
+## Licence of the map data
+
+The map is derived from OpenStreetMap, © OpenStreetMap contributors, under the
+[Open Database License](https://www.openstreetmap.org/copyright). Any game or app that uses it must show the credit
+“Map data © OpenStreetMap contributors”, and if you publish a modified version of the map *data* it has to stay under the same licence.
+Your own game code and art are not affected.
+
+## Known limits
+
+- Heights are real where OpenStreetMap has them (about 20 % of buildings); the rest are estimated from building type and size.
+- Trees inside forests, parks and gardens are generated (deterministically); only about 7 600 are individually mapped.
+- Terrain elevation is not included — the ridge at Pyynikki and the hill of Pispala are flat here, with cliffs drawn as lines.
+- Bridges are real over/under crossings, but their decks are drawn at street position with a shadow and a side face
+  rather than leaning like buildings, and there are no ramps: a deck is level from end to end. Where one bridge
+  crosses another (four places, all at motorway interchanges) you stay on the one you drove onto, but the two decks
+  are drawn in one pass and things on them can bump into each other.
+- The level logic follows OpenStreetMap's bridge and tunnel tags. Around the railway station the tracks are tagged
+  as one long bridge and the pedestrian tunnels as a web of short pieces, so levels there can change in odd places.
+- Traffic is still simple: lights have two fixed phases without turn arrows, drivers head for a random far-away
+  point rather than a real destination, and pedestrians ignore the lights and each other. At busy merges two cars
+  occasionally clip through each other, and now and then one runs a red light at a complicated junction.
+- Vehicles knocked loose slide and stop but do not tumble, and only cars can be taken from the parking bays.

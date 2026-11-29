@@ -1,0 +1,8 @@
+# downloaded OpenStreetMap extract and the area cut out of it: large, and re-creatable (see README)
+data/raw/
+
+# scratch files from test runs
+.scratch/
+
+node_modules/
+.claude/settings.local.json

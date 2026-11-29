@@ -1,0 +1,13 @@
+{
+  "name": "tampere-2d",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Real-scale 2D playable map of Tampere, Finland, built from OpenStreetMap data.",
+  "scripts": {
+    "start": "node tools/serve.mjs 5173",
+    "extract": "node --max-old-space-size=6000 tools/extract.mjs",
+    "build": "node --max-old-space-size=8000 tools/build.mjs",
+    "stats": "node tools/stats.mjs",
+    "check": "node tools/checklevels.mjs"
+  }
+}
