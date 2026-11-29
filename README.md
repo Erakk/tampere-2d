@@ -3,6 +3,8 @@
 A real-scale, playable 2D map of Tampere, Finland, built from OpenStreetMap data, with a
 browser renderer and a small walk/drive demo on top.
 
+**Play it in the browser: <https://erakk.github.io/tampere-2d/>**
+
 - **1 map unit = 1 metre.** The map covers 16.4 km × 14.3 km: the centre, Pispala, Pyynikki,
   Särkänniemi, Kaleva, Hatanpää, Lielahti, Tesoma, Kaukajärvi, Hervanta, Vuores and the lakes around them.
 - **46 000 buildings** with real footprints and heights, drawn with leaning walls, windows and
