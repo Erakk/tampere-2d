@@ -42,6 +42,20 @@ Opening `index.html` straight from disk does not work, because browsers block fi
 | M | map view: drag to pan, click anywhere to travel there |
 | L / P / T / H | labels / 3D lean / traffic on-off / hide the help box |
 
+On a phone or tablet the game shows its own controls instead:
+
+| On the screen | Action |
+| --- | --- |
+| Stick (bottom left) | walk the way it points; pushed all the way, run. In a vehicle: up is the accelerator, down brakes and reverses, left and right steer |
+| ENTER / EXIT | take the vehicle you are standing next to / get out |
+| CAR | bring the last vehicle you drove to you |
+| ▲ and ▼ (while driving) | accelerator and brake, for driving with two thumbs |
+| + and −, or a pinch | zoom |
+| Map | map view: drag to pan, pinch to zoom, tap anywhere to travel there |
+
+They appear when a touch screen is the device's main way in, or at the first touch. Add `#touch` to the address to
+try them with a mouse.
+
 The buttons along the top jump to well-known places. A link such as
 `http://localhost:5173/#x=-943&y=-764&z=5` opens at a given position (metres from Keskustori) and zoom;
 add `&m=map` for the free camera and `&ui=0` to hide the HUD (handy for screenshots).

@@ -46,11 +46,21 @@ async function boot() {
   // vehicle and at any speed.
   let playZoom = 8;
   const keys = new Set();
+  // Phones and tablets get a stick and buttons on the screen. stick: how far it is pushed, -1..1 each way.
+  const stick = { x: 0, y: 0 };
+  let touchUI = false;
+  function useTouch() {
+    touchUI = true;
+    document.body.classList.add('touch');
+  }
   let pendingPlace = null; // teleport target waiting for its tile to load
   let tiltOn = true;
 
   // start position / view from the URL hash: #x=..&y=..&z=..&m=map
   const hp = new URLSearchParams(location.hash.slice(1));
+  // touch screen as the main way in (or #touch in the address, to try it with a mouse); a first touch turns it on too
+  if (hp.has('touch') || matchMedia('(hover: none) and (pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))) useTouch();
+  addEventListener('pointerdown', (e) => e.pointerType === 'touch' && !touchUI && useTouch(), true);
   if (hp.has('x') && hp.has('y')) {
     player.x = +hp.get('x');
     player.y = +hp.get('y');
@@ -73,7 +83,7 @@ async function boot() {
     tiltOn = false;
     R.setLean(false);
   }
-  if (hp.get('ui') === '0') for (const id of ['where', 'jump', 'status', 'tools', 'mini', 'help', 'hint']) $(id).style.display = 'none';
+  if (hp.get('ui') === '0') for (const id of ['where', 'jump', 'status', 'tools', 'mini', 'help', 'hint', 'touch']) $(id).style.display = 'none';
 
   // ---------------------------------------------------------------- helpers
   const blockedFoot = (x, y) => {
@@ -124,7 +134,7 @@ async function boot() {
       R.cam.zoom = Math.max(R.zoomToFit(), 0.05);
       R.cam.x = (B.minX + B.maxX) / 2;
       R.cam.y = (B.minY + B.maxY) / 2;
-      banner('Map — drag to pan, wheel to zoom, click to travel there. M to close.', 4200);
+      banner(touchUI ? 'Map — drag to pan, pinch to zoom, tap to travel there' : 'Map — drag to pan, wheel to zoom, click to travel there. M to close.', 4200);
     } else {
       mode = 'play';
       R.cam.zoom = playZoom; // back to exactly the zoom you had before opening the map
@@ -251,7 +261,7 @@ async function boot() {
       else {
         const cand = takeable();
         if (cand) getIn(cand);
-        else banner('No vehicle within reach — walk up to one, or press C to bring your last one here');
+        else banner(touchUI ? 'No vehicle within reach — walk up to one, or tap CAR to bring your last one here' : 'No vehicle within reach — walk up to one, or press C to bring your last one here');
       }
     } else if (k === 'c' && mode === 'play' && !player.veh) {
       const v = lastVeh;
@@ -266,34 +276,68 @@ async function boot() {
         data.constrainLevel(v.lv, v, 1);
       }
       if (!vehicles.includes(v)) vehicles.push(v);
-      banner(`Your ${VEHICLE_KINDS[v.type].name.toLowerCase()} is here — press E to get in`);
+      banner(`Your ${VEHICLE_KINDS[v.type].name.toLowerCase()} is here — ${touchUI ? 'tap ENTER' : 'press E'} to get in`);
     }
   });
   addEventListener('keyup', (e) => keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
   addEventListener('blur', () => keys.clear());
+  // Zoom by a factor about a point of the screen: the wheel, the + and - buttons, a pinch. Nothing else zooms.
+  function zoomAt(f, cx, cy) {
+    const before = R.screenToWorld(cx, cy);
+    const minZ = Math.max(0.03, R.zoomToFit() * 0.7);
+    R.cam.zoom = clamp(R.cam.zoom * f, minZ, 40);
+    if (mode === 'map') {
+      const after = R.screenToWorld(cx, cy);
+      R.cam.x += before.x - after.x;
+      R.cam.y += before.y - after.y;
+    } else playZoom = R.cam.zoom;
+  }
   canvas.addEventListener(
     'wheel',
     (e) => {
       e.preventDefault();
-      const f = Math.exp(-e.deltaY * 0.0014);
-      const before = R.screenToWorld(e.clientX, e.clientY);
-      const minZ = Math.max(0.03, R.zoomToFit() * 0.7);
-      R.cam.zoom = clamp(R.cam.zoom * f, minZ, 40);
-      if (mode === 'map') {
-        const after = R.screenToWorld(e.clientX, e.clientY);
-        R.cam.x += before.x - after.x;
-        R.cam.y += before.y - after.y;
-      } else playZoom = R.cam.zoom;
+      zoomAt(Math.exp(-e.deltaY * 0.0014), e.clientX, e.clientY);
     },
     { passive: false },
   );
+  // keep getting a pointer's moves when it slides off the thing it went down on
+  const capture = (el, id) => {
+    try {
+      el.setPointerCapture(id);
+    } catch {
+      // not a pointer the browser can capture: it still works while it stays on the element
+    }
+  };
   let drag = null;
+  const fingers = new Map(); // the pointers that are down on the map
+  let pinch = 0; // how far apart two fingers are, while there are two
+  const spread = () => {
+    const [a, b] = [...fingers.values()];
+    return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  };
   canvas.addEventListener('pointerdown', (e) => {
-    canvas.setPointerCapture(e.pointerId);
+    capture(canvas, e.pointerId);
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size >= 2) {
+      pinch = spread().d;
+      if (drag) drag.moved = 99; // a pinch is not a tap
+      return;
+    }
     drag = { x: e.clientX, y: e.clientY, moved: 0 };
     if (mode === 'map') canvas.style.cursor = 'grabbing';
   });
   canvas.addEventListener('pointermove', (e) => {
+    const f = fingers.get(e.pointerId);
+    if (f) {
+      f.x = e.clientX;
+      f.y = e.clientY;
+    }
+    if (fingers.size >= 2) {
+      const s = spread();
+      if (pinch > 0 && s.d > 0) zoomAt(s.d / pinch, s.x, s.y);
+      pinch = s.d;
+      return;
+    }
     if (!drag) return;
     const dx = e.clientX - drag.x;
     const dy = e.clientY - drag.y;
@@ -305,14 +349,25 @@ async function boot() {
       R.cam.y -= dy / R.cam.zoom;
     }
   });
-  canvas.addEventListener('pointerup', (e) => {
-    if (drag && drag.moved < 6 && mode === 'map') {
+  const lift = (e) => {
+    fingers.delete(e.pointerId);
+    pinch = 0;
+    if (fingers.size) {
+      // one finger of a pinch is still down: it carries on as a drag, never as a tap
+      const [f] = [...fingers.values()];
+      drag = { x: f.x, y: f.y, moved: 99 };
+      return;
+    }
+    // a finger wobbles more than a mouse does while it taps
+    if (drag && e.type === 'pointerup' && drag.moved < (e.pointerType === 'touch' ? 14 : 6) && mode === 'map') {
       const w = R.screenToWorld(e.clientX, e.clientY);
       if (w.x > B.minX && w.x < B.maxX && w.y > B.minY && w.y < B.maxY) travel(w.x, w.y);
     }
     drag = null;
     if (mode === 'map') canvas.style.cursor = 'grab';
-  });
+  };
+  canvas.addEventListener('pointerup', lift);
+  canvas.addEventListener('pointercancel', lift);
   addEventListener('resize', () => R.resize());
   function toggleLabels() {
     R.showLabels = !R.showLabels;
@@ -333,6 +388,72 @@ async function boot() {
   $('bTilt').onclick = toggleTilt;
   $('bTraffic').onclick = toggleTraffic;
   $('mini').onclick = () => setMode(mode === 'map' ? 'play' : 'map');
+  $('bZoomIn').onclick = () => zoomAt(1.35, innerWidth / 2, innerHeight / 2);
+  $('bZoomOut').onclick = () => zoomAt(1 / 1.35, innerWidth / 2, innerHeight / 2);
+
+  // ---- the stick and buttons on the screen
+  {
+    const base = $('stick');
+    const knob = $('knob');
+    let held = null;
+
+    const push = (e) => {
+      const r = base.getBoundingClientRect();
+      const reach = (r.width / 2) * 0.72; // fully pushed a little inside the rim
+      let x = (e.clientX - r.left - r.width / 2) / reach;
+      let y = (e.clientY - r.top - r.height / 2) / reach;
+      const m = Math.hypot(x, y);
+      if (m > 1) {
+        x /= m;
+        y /= m;
+      }
+      stick.x = x;
+      stick.y = y;
+      knob.style.transform = `translate(${(x * reach).toFixed(1)}px, ${(y * reach).toFixed(1)}px)`;
+    };
+    const letGo = (e) => {
+      if (e.pointerId !== held) return;
+      held = null;
+      stick.x = stick.y = 0;
+      knob.style.transform = '';
+    };
+    base.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      held = e.pointerId;
+      capture(base, held);
+      push(e);
+    });
+    base.addEventListener('pointermove', (e) => e.pointerId === held && push(e));
+    base.addEventListener('pointerup', letGo);
+    base.addEventListener('pointercancel', letGo);
+    // a button that is a key held down for as long as it is touched
+    const hold = (el, key) => {
+      const up = () => {
+        keys.delete(key);
+        el.classList.remove('down');
+      };
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        capture(el, e.pointerId);
+        keys.add(key);
+        el.classList.add('down');
+      });
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+    };
+    // a button that is one press of a key
+    const press = (el, key) =>
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        dispatchEvent(new KeyboardEvent('keydown', { key }));
+        dispatchEvent(new KeyboardEvent('keyup', { key }));
+      });
+    hold($('tGas'), 'w');
+    hold($('tBrake'), 's');
+    press($('tUse'), 'e');
+    press($('tCar'), 'c');
+    $('touch').addEventListener('contextmenu', (e) => e.preventDefault()); // a long press is not a right click
+  }
   for (const [label, a, b] of JUMPS) {
     const btn = document.createElement('button');
     btn.textContent = label;
@@ -555,10 +676,18 @@ async function boot() {
       } else return;
     }
     if (mode !== 'play') return;
-    const up = keys.has('w') || keys.has('ArrowUp');
-    const down = keys.has('s') || keys.has('ArrowDown');
-    const left = keys.has('a') || keys.has('ArrowLeft');
-    const right = keys.has('d') || keys.has('ArrowRight');
+    let up = keys.has('w') || keys.has('ArrowUp');
+    let down = keys.has('s') || keys.has('ArrowDown');
+    let left = keys.has('a') || keys.has('ArrowLeft');
+    let right = keys.has('d') || keys.has('ArrowRight');
+    // the stick on the screen: pushed well to one side it is the key for that side
+    const pushed = Math.hypot(stick.x, stick.y);
+    if (pushed > 0.2) {
+      if (stick.y < -0.38) up = true;
+      if (stick.y > 0.38) down = true;
+      if (stick.x < -0.38) left = true;
+      if (stick.x > 0.38) right = true;
+    }
     const veh = player.veh;
     if (veh) {
       drive(veh, dt, up, down, left, right);
@@ -566,11 +695,19 @@ async function boot() {
       player.y = veh.y;
       player.a = veh.a;
     } else {
-      const dx = (right ? 1 : 0) - (left ? 1 : 0);
-      const dy = (down ? 1 : 0) - (up ? 1 : 0);
+      let dx = (right ? 1 : 0) - (left ? 1 : 0);
+      let dy = (down ? 1 : 0) - (up ? 1 : 0);
+      let run = keys.has('Shift');
+      if (pushed > 0.2) {
+        // on foot the stick points the way exactly, and pushed all the way it means run
+        dx = stick.x;
+        dy = stick.y;
+        run = run || pushed > 0.8;
+      }
       player.moving = dx !== 0 || dy !== 0;
+      player.running = player.moving && run;
       if (player.moving) {
-        const sp = keys.has('Shift') ? 5.4 : 1.7;
+        const sp = run ? 5.4 : 1.7;
         const l = Math.hypot(dx, dy);
         const p = { x: player.x + (dx / l) * sp * dt, y: player.y + (dy / l) * sp * dt };
         data.updateLevel(player.lv, p.x, p.y, dx / l, dy / l);
@@ -713,17 +850,23 @@ async function boot() {
     $('coords').textContent = `${ll[1].toFixed(5)}° N  ${ll[0].toFixed(5)}° E   ·   x ${px.toFixed(0)} m  y ${py.toFixed(0)} m`;
     const veh = player.veh;
     const where = levelNow() > 0 ? ' · on a bridge' : levelNow() < 0 ? ' · in a tunnel' : '';
-    $('mode').textContent = mode === 'map' ? 'Map' : (veh ? VEHICLE_KINDS[veh.type].name : keys.has('Shift') && player.moving ? 'Running' : 'On foot') + where;
+    $('mode').textContent = mode === 'map' ? 'Map' : (veh ? VEHICLE_KINDS[veh.type].name : player.running ? 'Running' : 'On foot') + where;
     $('speed').style.display = veh && mode === 'play' ? '' : 'none';
     $('speed').firstChild.textContent = veh ? (Math.abs(veh.v) * 3.6).toFixed(0) : '0';
-    $('fps').textContent = `${(fpsN / fpsAcc).toFixed(0)} fps · ${R.cam.zoom.toFixed(2)} px/m · ${traffic.stats.cars} cars · ${traffic.stats.peds} people · ${traffic.stats.trams} trams`;
+    const fps = `${(fpsN / fpsAcc).toFixed(0)} fps`;
+    $('fps').textContent = touchUI ? fps : `${fps} · ${R.cam.zoom.toFixed(2)} px/m · ${traffic.stats.cars} cars · ${traffic.stats.peds} people · ${traffic.stats.trams} trams`;
+    // the buttons on a touch screen follow what the player is doing
+    document.body.classList.toggle('driving', !!veh && mode === 'play');
+    document.body.classList.toggle('map', mode === 'map');
+    $('tUse').textContent = veh ? 'EXIT' : 'ENTER';
     fpsAcc = 0;
     fpsN = 0;
     // what E would do right now
     let hint = '';
     if (mode === 'play' && !veh) {
       const cand = takeable();
-      if (cand) hint = cand.kind === 'own' ? 'E — get in' : `E — take this ${VEHICLE_KINDS[cand.o.type].name.toLowerCase()}`;
+      const key = touchUI ? 'ENTER' : 'E';
+      if (cand) hint = cand.kind === 'own' ? `${key} — get in` : `${key} — take this ${VEHICLE_KINDS[cand.o.type].name.toLowerCase()}`;
     }
     $('hint').textContent = hint;
     $('hint').classList.toggle('on', !!hint);
@@ -766,7 +909,7 @@ async function boot() {
   window.tampere.step = tick;
   window.tampere.keys = keys;
   pendingPlace = { x: player.x, y: player.y };
-  if (mode === 'play') banner('Welcome to Tampere — WASD to move, E next to any vehicle to take it, M for the map', 7000);
+  if (mode === 'play') banner(touchUI ? 'Welcome to Tampere — the stick moves you, ENTER next to any vehicle takes it' : 'Welcome to Tampere — WASD to move, E next to any vehicle to take it, M for the map', 7000);
   requestAnimationFrame(frame);
 }
 
