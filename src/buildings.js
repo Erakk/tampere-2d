@@ -1,6 +1,6 @@
 // Buildings and trees with depth: walls and crowns lean away from a vanishing point
 // (GTA-style top-down perspective), so the city is more than a field of roofs.
-import { SUN, buildingColours, shade, hash01 } from './style.js';
+import { SUN, buildingColours, buildingLook, shade, hash01 } from './style.js';
 import { TREE_HEIGHT, TREE_SPRITE_SCALE, TREE_VARIANTS } from './textures.js';
 
 // Minimum-area oriented bounding box (searching the polygon's own edge directions).
@@ -75,7 +75,12 @@ function clipHalf(r, px, py, nx, ny) {
 
 const GABLE = new Set(['gabled', 'gambrel', 'saltbox', 'half-hipped', 'mansard', 'round', 'gabled_height_moved', 'double_saltbox', 'quadruple_saltbox', 'side_hipped', 'hipped']);
 const HIP = new Set(['hipped', 'side_hipped', 'half-hipped', 'mansard']);
-const PYR = new Set(['pyramidal', 'cone', 'dome', 'onion']);
+const PYR = new Set(['pyramidal', 'cone']);
+// How wide a dome and an onion dome are on the way up: [height 0..1, width as a share of the base].
+const PROFILE = {
+  dome: [[0, 1], [0.2, 0.98], [0.4, 0.92], [0.58, 0.82], [0.74, 0.66], [0.87, 0.46], [0.96, 0.24], [1, 0.08]],
+  onion: [[0, 0.74], [0.08, 0.96], [0.2, 1.08], [0.33, 1.04], [0.46, 0.9], [0.58, 0.7], [0.69, 0.5], [0.79, 0.33], [0.88, 0.19], [0.95, 0.09], [1, 0.03]],
+};
 
 function hipFacets(ring, obb) {
   const { cx, cy, ux, uy, hu, hv } = obb;
@@ -110,28 +115,60 @@ function hipFacets(ring, obb) {
   return facets;
 }
 
-// Roof geometry in tile-local metres: { type, rh, facets[] } or null for a flat roof.
+// The upright pieces of wall between the eaves and a roof that rises above them along the outline:
+// gable ends, and the high sides of a lean-to roof. Same form as a roof facet (see prepRoof).
+function skirtsOf(facets) {
+  const out = [];
+  for (const f of facets) {
+    const p = f.p;
+    const on = f.on;
+    const n = on.length;
+    for (let k = 0; k < n; k++) {
+      const m = (k + 1) % n;
+      if (on[k] < 0.03 && on[m] < 0.03) continue; // along the eaves
+      if (on[k] > 0.97 && on[m] > 0.97 && f.ridge) continue; // along the ridge, inside the roof
+      const ax = p[k * 2];
+      const ay = p[k * 2 + 1];
+      const bx = p[m * 2];
+      const by = p[m * 2 + 1];
+      const dx = bx - ax;
+      const dy = by - ay;
+      const l = Math.hypot(dx, dy);
+      if (l < 0.05) continue;
+      out.push({ p: new Float32Array([ax, ay, bx, by, bx, by, ax, ay]), on: new Float32Array([0, 0, on[m], on[k]]), nx: dy / l, ny: -dx / l });
+    }
+  }
+  return out;
+}
+
+// Roof geometry in tile-local metres, or null for a flat roof:
+//   { type, rh, facets, skirts }   planes. A facet is an outline p with, for every point, how far up
+//                                  it is between the eaves (0) and the top of the roof (1): on.
+//   { type: 'dome' | 'onion', rh, cx, cy, levels }   the outline itself, shrunk level by level.
 export function prepRoof(b) {
   if (b.roof !== undefined) return b.roof;
   let roof = null;
-  const rs = b.rs;
+  const look = buildingLook(b);
+  const rs = look.rs || b.rs;
   const ring = b.rings[0];
   const wallH = b.h - (b.mh || 0);
-  if (rs && rs !== 'flat' && b.rings.length === 1 && ring.length <= 48 && ring.length >= 6) {
+  const n = ring.length;
+  if (rs && rs !== 'flat' && b.rings.length === 1 && n >= 6 && n <= 128) {
     const obb = obbOf(ring);
-    if (obb && obb.hv > 0.8) {
+    if (obb && obb.hv > 0.4) {
+      // a roof height that is written down is used as it is, however steep; a guessed one stays modest
+      const given = b.rh > 0 ? Math.max(0.3, Math.min(b.rh, wallH - 0.3)) : 0;
+      let ax = 0;
+      let ay = 0;
+      for (let i = 0; i < n; i += 2) {
+        ax += ring[i];
+        ay += ring[i + 1];
+      }
+      ax /= n / 2;
+      ay /= n / 2;
       if (PYR.has(rs)) {
-        let ax = 0;
-        let ay = 0;
-        for (let i = 0; i < ring.length; i += 2) {
-          ax += ring[i];
-          ay += ring[i + 1];
-        }
-        ax /= ring.length / 2;
-        ay /= ring.length / 2;
-        const rh = Math.max(0.5, Math.min(b.rh || obb.hv * (rs === 'dome' || rs === 'onion' ? 0.9 : 1.2), wallH * 0.9));
+        const rh = given || Math.max(0.5, Math.min(obb.hv * 1.2, wallH * 0.9));
         const facets = [];
-        const n = ring.length;
         for (let i = 0; i < n; i += 2) {
           const j = (i + 2) % n;
           const dx = ring[j] - ring[i];
@@ -140,7 +177,32 @@ export function prepRoof(b) {
           if (l < 0.05) continue;
           facets.push({ p: new Float32Array([ring[i], ring[i + 1], ring[j], ring[j + 1], ax, ay]), on: new Uint8Array([0, 0, 1]), nx: dy / l, ny: -dx / l });
         }
-        roof = { type: 'pyramid', rh, facets };
+        roof = { type: 'pyramid', rh, facets, cx: ax, cy: ay };
+      } else if (PROFILE[rs]) {
+        const rh = given || Math.max(0.5, Math.min(obb.hv * (rs === 'onion' ? 2 : 0.9), wallH * 0.8));
+        roof = { type: rs, rh, cx: ax, cy: ay, levels: PROFILE[rs].map(([f, s]) => ({ f, s })) };
+      } else if (rs === 'skillion') {
+        // one plane, falling the way roof:direction says (otherwise across the building)
+        let dx = -obb.uy;
+        let dy = obb.ux;
+        if (b.rd !== undefined) {
+          dx = Math.sin((b.rd * Math.PI) / 180);
+          dy = -Math.cos((b.rd * Math.PI) / 180);
+        }
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let i = 0; i < n; i += 2) {
+          const s = ring[i] * dx + ring[i + 1] * dy;
+          if (s < lo) lo = s;
+          if (s > hi) hi = s;
+        }
+        if (hi - lo > 0.3) {
+          const rh = given || Math.max(0.3, Math.min((hi - lo) * 0.3, wallH * 0.45, 3.5));
+          const on = new Float32Array(n / 2);
+          for (let i = 0; i < n; i += 2) on[i / 2] = 1 - (ring[i] * dx + ring[i + 1] * dy - lo) / (hi - lo);
+          const facets = [{ p: Float32Array.from(ring), on, nx: dx, ny: dy }];
+          roof = { type: 'skillion', rh, facets, skirts: skirtsOf(facets) };
+        }
       } else if (GABLE.has(rs)) {
         let ux = obb.ux;
         let uy = obb.uy;
@@ -149,17 +211,20 @@ export function prepRoof(b) {
           [ux, uy] = [-uy, ux];
           half = obb.hu;
         }
-        const rh = Math.max(0.5, Math.min(b.rh || half * 0.52, wallH * 0.62, 6));
-        if (HIP.has(rs) && ring.length === 8 && !b.ro) roof = { type: 'hipped', rh, facets: hipFacets(ring, obb) };
+        const rh = given || Math.max(0.5, Math.min(half * 0.52, wallH * 0.62, 6));
+        if (HIP.has(rs) && n === 8 && !b.ro) roof = { type: 'hipped', rh, facets: hipFacets(ring, obb) };
         else {
           const A = clipHalf(ring, obb.cx, obb.cy, -uy, ux);
           const B = clipHalf(ring, obb.cx, obb.cy, uy, -ux);
-          if (A && B) roof = { type: 'gabled', rh, facets: [{ ...A, nx: -uy, ny: ux }, { ...B, nx: uy, ny: -ux }] };
+          if (A && B) {
+            const facets = [{ ...A, nx: -uy, ny: ux, ridge: 1 }, { ...B, nx: uy, ny: -ux, ridge: 1 }];
+            roof = { type: 'gabled', rh, facets, skirts: skirtsOf(facets) };
+          }
         }
       }
     }
   }
-  if (roof) for (const f of roof.facets) f.lit = f.nx * SUN.x + f.ny * SUN.y;
+  if (roof && roof.facets) for (const f of roof.facets) f.lit = f.nx * SUN.x + f.ny * SUN.y;
   b.roof = roof;
   return roof;
 }
@@ -242,6 +307,7 @@ function ringToPath(r) {
 }
 
 const WINDOW_KINDS = new Set(['apartments', 'commercial', 'public', 'block', 'terrace', 'house', 'industrial', 'church', 'parking', 'tower']);
+const CHURCHY = /kirkko|kappeli|tapuli|church|chapel/i;
 const UNIT_KINDS = new Set(['apartments', 'commercial', 'public', 'block', 'industrial', 'parking']);
 
 export function prepDynamic(b, t) {
@@ -313,7 +379,26 @@ export function prepDynamic(b, t) {
     }
     if (!units.length) units = null;
   }
-  const floors = Math.max(1, Math.round(b.lv || (he - mh) / 3.1));
+  let floors = Math.max(1, Math.round(b.lv || (he - mh) / 3.1));
+  // What the walls show. A church has a row of tall windows, not the storeys of a block of flats;
+  // a mast, a water tower or a look-out tower has plain walls.
+  const look = buildingLook(b);
+  const churchy = b.k === 'church' || CHURCHY.test(b.n || b.pn || '');
+  const glassy = b.k === 'commercial' || b.k === 'parking';
+  let winTex = glassy ? 'com' : b.k === 'industrial' ? 'ind' : 'res';
+  let bay = glassy || b.k === 'industrial' ? 5.2 : 2.7;
+  let win = WINDOW_KINDS.has(b.k) && he - mh >= 2.4 && !b.mh;
+  if (look.win === 'none') win = false;
+  else if (look.win) {
+    winTex = look.win;
+    bay = look.bay || 3.6;
+    floors = 1;
+  } else if (churchy && (b.k === 'church' || b.k === 'tower')) {
+    winTex = 'church';
+    bay = 4.4;
+    floors = Math.max(1, Math.round((he - mh) / 13));
+    win = win && he - mh >= 5;
+  } else if (b.k === 'tower') win = false;
   // roof outline as a single closed shape (holes joined by cuts), plus one path per ring for edges
   let roofPath = b.path;
   if (b.rings.length > 1) {
@@ -321,18 +406,67 @@ export function prepDynamic(b, t) {
     if (merged) roofPath = ringToPath(merged);
   }
   const ringPaths = b.rings.length > 1 ? b.rings.map(ringToPath) : [b.path];
-  const glassy = b.k === 'commercial' || b.k === 'parking' || b.k === 'tower';
   const d = {
-    roofPath, ringPaths, elen, winTex: glassy ? 'com' : b.k === 'industrial' ? 'ind' : 'res', bay: glassy || b.k === 'industrial' ? 5.2 : 2.7,
+    roofPath, ringPaths, elen, winTex, bay,
     ox: t.ox, oy: t.oy, cx: (b.bb[0] + b.bb[2]) / 2, cy: (b.bb[1] + b.bb[3]) / 2,
     wall: col.wall, roofCol: col.roof, roofEdge: shade(col.roof, 0.7), roofLit: shade(col.roof, 1.14), roofDark: shade(col.roof, 0.86),
     wallLit: shade(col.wall, 0.96), wallDark: shade(col.wall, 0.66), unitCol: shade(col.roof, 1.22), unitShade: shade(col.roof, 0.62),
-    E: new Float32Array(E), cols, lit, convex, roof, he, h, mh, floors, units,
-    win: WINDOW_KINDS.has(b.k) && he - mh >= 2.4 && !b.mh,
+    E: new Float32Array(E), cols, lit, convex, roof, he, h, mh, floors, units, win,
+    // a cross on the spires and domes of a church
+    cross: churchy && !!roof && b.h >= 13 && ((roof.type === 'pyramid' && roof.rh >= 5) || roof.type === 'onion' || roof.type === 'dome'),
   };
-  if (roof) for (const f of roof.facets) f.col = shade(col.roof, 1 + 0.17 * f.lit);
+  if (roof) {
+    if (roof.facets) for (const f of roof.facets) f.col = shade(col.roof, 1 + 0.17 * f.lit);
+    if (roof.skirts) for (const f of roof.skirts) f.col = shade(col.wall, 0.8 + 0.2 * (f.nx * SUN.x + f.ny * SUN.y));
+    if (roof.levels) for (const l of roof.levels) l.col = shade(col.roof, 0.74 + 0.5 * l.f);
+  }
   b.dyn = d;
   return d;
+}
+
+
+// ---------------------------------------------------------------- buildings made of parts
+// A church with towers, a tower with a pod on it, a hall with a higher block in the middle: mapped as
+// separate parts that stand in and on each other. Sorting parts by distance, as whole buildings are,
+// puts a spire under the roof it rises from. So the parts of one building are drawn as one thing, in
+// sections from the ground up: every part is cut at the height where a neighbouring part ends, and a
+// section is drawn after everything that starts below it.
+function prepGroup(g) {
+  const all = g.all;
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const b of all) {
+    const bb = b.bb;
+    if (bb[0] < x0) x0 = bb[0];
+    if (bb[1] < y0) y0 = bb[1];
+    if (bb[2] > x1) x1 = bb[2];
+    if (bb[3] > y1) y1 = bb[3];
+  }
+  g.cx = (x0 + x1) / 2;
+  g.cy = (y0 + y1) / 2;
+  const topOf = (d) => d.he + (d.roof ? d.roof.rh * 0.5 : 0);
+  for (const b of all) {
+    const d = b.dyn;
+    const bb = b.bb;
+    const area = (bb[2] - bb[0]) * (bb[3] - bb[1]);
+    const cuts = [];
+    for (const o of all) {
+      if (o === b) continue;
+      const ob = o.bb;
+      if (ob[0] > bb[2] + 0.5 || ob[2] < bb[0] - 0.5 || ob[1] > bb[3] + 0.5 || ob[3] < bb[1] - 0.5) continue;
+      if ((ob[2] - ob[0]) * (ob[3] - ob[1]) < area * 0.6) continue; // a pinnacle does not hide a tower
+      const top = topOf(o.dyn);
+      if (top > d.mh + 1 && top < d.he - 2) cuts.push(top);
+    }
+    cuts.sort((p, q) => p - q);
+    const cut = [d.mh];
+    for (const c of cuts) if (c - cut[cut.length - 1] > 1) cut.push(c);
+    cut.push(d.he);
+    d.cut = cut;
+  }
+  g.n = all.length;
 }
 
 const TILE_MARGIN = 90;
@@ -353,12 +487,18 @@ export class BuildingLayer {
     this.vis = [];
     this.stats = { buildings: 0, trees: 0 };
     this.windows = true;
+    this.groups = new Map(); // id of a building -> its parts as one thing to draw
+    this.frame = 0;
+    this.sections = [];
   }
 
   collect(v) {
     const list = this.list;
     list.length = 0;
     this.tiles.length = 0;
+    const frame = ++this.frame;
+    const groups = this.groups;
+    const live = [];
     const b = this.data.bounds;
     const s = this.data.meta.hi.tileSize;
     const tx0 = Math.floor((v.x0 - TILE_MARGIN - b.minX) / s);
@@ -376,9 +516,42 @@ export class BuildingLayer {
           const bb = bd.bb;
           if (bb[2] + reach < v.x0 || bb[0] - reach > v.x1 || bb[3] + reach < v.y0 || bb[1] - reach > v.y1) continue;
           if (!bd.dyn) prepDynamic(bd, t);
-          list.push(bd);
+          if (!bd.of) {
+            list.push(bd);
+            continue;
+          }
+          let g = groups.get(bd.of);
+          if (!g) groups.set(bd.of, (g = { parts: [], all: [], n: 0, frame: 0, cx: 0, cy: 0 }));
+          if (g.frame !== frame) {
+            g.frame = frame;
+            g.parts.length = 0;
+            live.push(g);
+          }
+          if (bd.grp !== g) {
+            bd.grp = g;
+            g.all.push(bd);
+          }
+          g.parts.push(bd);
         }
       }
+    // a building that has parts but is also drawn as a whole belongs with them
+    let w = 0;
+    for (let i = 0; i < list.length; i++) {
+      const bd = list[i];
+      const g = groups.get(bd.id);
+      if (g && g.frame === frame) {
+        if (bd.grp !== g) {
+          bd.grp = g;
+          g.all.push(bd);
+        }
+        g.parts.push(bd);
+      } else list[w++] = bd;
+    }
+    list.length = w;
+    for (const g of live) {
+      if (g.n !== g.all.length) prepGroup(g);
+      list.push(g);
+    }
     return list;
   }
 
@@ -415,7 +588,7 @@ export class BuildingLayer {
     const order = this.order;
     order.length = total;
     for (let i = 0; i < n; i++) {
-      const d = list[i].dyn;
+      const d = list[i].dyn || list[i]; // a building, or a group of parts
       keys[i] = (d.cx - vx) ** 2 + (d.cy - vy) ** 2;
       order[i] = i;
     }
@@ -432,7 +605,8 @@ export class BuildingLayer {
     for (let oi = 0; oi < total; oi++) {
       const ix = order[oi];
       if (ix < n) {
-        this.drawBuilding(ctx, list[ix], v);
+        if (list[ix].parts) this.drawGroup(ctx, list[ix], v);
+        else this.drawBuilding(ctx, list[ix], v);
         continue;
       }
       const k = (ix - n) * 4;
@@ -461,9 +635,41 @@ export class BuildingLayer {
     }
   }
 
+  // The parts of one building, in sections from the ground up (see prepGroup).
+  drawGroup(ctx, g, v) {
+    const sec = this.sections;
+    let n = 0;
+    for (const b of g.parts) {
+      const d = b.dyn;
+      const cut = d.cut;
+      const far = (d.cx - v.vx) ** 2 + (d.cy - v.vy) ** 2;
+      for (let i = 0; i < cut.length - 1; i++) {
+        let s = sec[n];
+        if (!s) s = sec[n] = { b: null, lo: 0, hi: 0, top: false, key: 0 };
+        n++;
+        s.b = b;
+        s.lo = cut[i];
+        s.hi = cut[i + 1];
+        s.top = i === cut.length - 2;
+        s.key = Math.round(cut[i]) * 1e8 - far; // from the ground up; at one height, the farthest first
+      }
+    }
+    sec.length = n;
+    sec.sort((p, q) => p.key - q.key);
+    for (let i = 0; i < n; i++) {
+      const s = sec[i];
+      this.drawBuilding(ctx, s.b, v, s.lo, s.hi, s.top);
+    }
+  }
+
   // Draws one building; anything that would hide the focus point (the player) turns see-through.
-  drawBuilding(ctx, b, v) {
+  drawBuilding(ctx, b, v, lo, hi, top) {
     const d = b.dyn;
+    if (lo === undefined) {
+      lo = d.mh;
+      hi = d.he;
+      top = true;
+    }
     let ga = 1;
     if (v.fx !== undefined) {
       const { z, W, H, vx, vy, cx, cy, Hc } = v;
@@ -481,17 +687,18 @@ export class BuildingLayer {
       }
     }
     ctx.globalAlpha = ga;
-    this.body(ctx, b, v);
+    this.body(ctx, b, v, lo, hi, top);
     ctx.globalAlpha = 1;
   }
 
-  body(ctx, b, v) {
+  // Walls from height lo to height hi and, if top, the roof above them.
+  body(ctx, b, v, lo, hi, top) {
     const d = b.dyn;
     const { z, W, H, vx, vy, cx, cy, Hc } = v;
     const hw = W / 2;
     const hh = H / 2;
-    const t0 = Math.min(0.75, d.mh / Hc);
-    const t1 = Math.min(0.75, d.he / Hc);
+    const t0 = Math.min(0.75, lo / Hc);
+    const t1 = Math.min(0.75, hi / Hc);
     const A0 = (1 + t0) * z;
     const B0x = (-vx * t0 - cx) * z + hw;
     const B0y = (-vy * t0 - cy) * z + hh;
@@ -517,7 +724,7 @@ export class BuildingLayer {
       const set = this.tex.windows[d.winTex];
       win = d.bay * z >= 34 ? set.big : set.small;
     }
-    const floors = d.floors;
+    const floors = hi - lo < d.he - d.mh - 0.5 ? Math.max(1, Math.round((d.floors * (hi - lo)) / (d.he - d.mh))) : d.floors;
     for (let k = 0; k < vis.length; k++) {
       const i = vis[k];
       const a0x = E[i] * A0 + B0x;
@@ -564,6 +771,7 @@ export class BuildingLayer {
         ctx.fill();
       }
     }
+    if (!top) return;
     // ---- roof
     const roof = d.roof;
     const E1x = d.ox * A1 + B1x;
@@ -601,6 +809,41 @@ export class BuildingLayer {
     ctx.strokeStyle = d.roofEdge;
     for (const rp of d.ringPaths) ctx.stroke(rp);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (roof.levels) {
+      // a dome: the outline itself, smaller and lighter level by level
+      for (const l of roof.levels) {
+        const tl = t1 + (t2 - t1) * l.f;
+        const Al = (1 + tl) * z * l.s;
+        const Ol = (1 + tl) * z;
+        ctx.setTransform(Al, 0, 0, Al, (-vx * tl - cx) * z + hw + (d.ox + roof.cx * (1 - l.s)) * Ol, (-vy * tl - cy) * z + hh + (d.oy + roof.cy * (1 - l.s)) * Ol);
+        ctx.fillStyle = l.col;
+        ctx.fill(d.roofPath);
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (d.cross) this.cross(ctx, d, v);
+      return;
+    }
+    const DA = A2 - A1;
+    const DBx = B2x - E1x;
+    const DBy = B2y - E1y;
+    if (roof.skirts) {
+      // gable ends and the high walls of a lean-to roof, where they face the viewer
+      for (const f of roof.skirts) {
+        const p = f.p;
+        if ((vx - d.ox - p[0]) * f.nx + (vy - d.oy - p[1]) * f.ny <= 0) continue;
+        const on = f.on;
+        ctx.beginPath();
+        for (let i = 0, k = 0; i < 8; i += 2, k++) {
+          const x = p[i] * (A1 + DA * on[k]) + E1x + DBx * on[k];
+          const y = p[i + 1] * (A1 + DA * on[k]) + E1y + DBy * on[k];
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = f.col;
+        ctx.fill();
+      }
+    }
     const facets = roof.facets;
     if (roof.type !== 'gabled' && facets.length > 2 && (roof.svx !== vx || roof.svy !== vy)) {
       // far facets first so near ones overlap them correctly
@@ -615,8 +858,8 @@ export class BuildingLayer {
       const on = f.on;
       ctx.beginPath();
       for (let i = 0, k = 0; i < p.length; i += 2, k++) {
-        const x = on[k] ? p[i] * A2 + B2x : p[i] * A1 + E1x;
-        const y = on[k] ? p[i + 1] * A2 + B2y : p[i + 1] * A1 + E1y;
+        const x = p[i] * (A1 + DA * on[k]) + E1x + DBx * on[k];
+        const y = p[i + 1] * (A1 + DA * on[k]) + E1y + DBy * on[k];
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
@@ -624,5 +867,34 @@ export class BuildingLayer {
       ctx.fillStyle = f.col;
       ctx.fill();
     }
+    if (d.cross) this.cross(ctx, d, v);
+  }
+
+  // A gilded cross standing on the top of a spire or dome.
+  cross(ctx, d, v) {
+    const { z, W, H, vx, vy, cx, cy, Hc } = v;
+    const x = d.ox + d.roof.cx;
+    const y = d.oy + d.roof.cy;
+    const size = Math.max(2.2, Math.min(4, d.h * 0.06));
+    const at = (px, h) => {
+      const t = Math.min(0.75, h / Hc);
+      return [(px * (1 + t) - vx * t - cx) * z + W / 2, (y * (1 + t) - vy * t - cy) * z + H / 2];
+    };
+    const a = at(x, d.h - 0.3);
+    const b = at(x, d.h + size);
+    const l = at(x - size * 0.3, d.h + size * 0.68);
+    const r = at(x + size * 0.3, d.h + size * 0.68);
+    ctx.lineCap = 'round';
+    for (const [w, col] of [[0.34, 'rgba(40,34,20,0.75)'], [0.2, '#e6c75a']]) {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = Math.max(1.2, w * z);
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
+      ctx.moveTo(l[0], l[1]);
+      ctx.lineTo(r[0], r[1]);
+      ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
   }
 }

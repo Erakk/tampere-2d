@@ -392,6 +392,35 @@ function windowTexture(kind, cell) {
     for (let i = 0; i < 2; i++) {
       const x = i * cell;
       const y = j * cell;
+      if (kind === 'church' || kind === 'slit') {
+        // One tall window per bay, the whole height of the wall (y runs up the wall): a pointed one
+        // with a light surround for a church, a narrow slit for modern concrete.
+        const slit = kind === 'slit';
+        const w = (slit ? 0.11 : 0.26) * cell;
+        const x0 = x + cell / 2 - w / 2;
+        const y0 = y + (slit ? 0.03 : 0.16) * cell;
+        const y1 = y + (slit ? 0.97 : 0.66) * cell;
+        const tip = slit ? y1 : y + 0.84 * cell;
+        const shape = (grow) => {
+          ctx.beginPath();
+          ctx.moveTo(x0 - grow, y0 - grow);
+          ctx.lineTo(x0 + w + grow, y0 - grow);
+          ctx.lineTo(x0 + w + grow, y1);
+          ctx.lineTo(x0 + w / 2, tip + grow * 1.6);
+          ctx.lineTo(x0 - grow, y1);
+          ctx.closePath();
+          ctx.fill();
+        };
+        if (!slit && cell >= 48) {
+          ctx.fillStyle = 'rgba(238,232,214,0.6)';
+          shape(Math.max(1, cell / 28));
+        }
+        ctx.fillStyle = slit ? 'rgba(44,52,66,0.82)' : 'rgba(34,42,62,0.92)';
+        shape(0);
+        ctx.fillStyle = 'rgba(170,200,230,0.2)';
+        ctx.fillRect(x0, y0 + (y1 - y0) * 0.5, w, (y1 - y0) * 0.5);
+        continue;
+      }
       let wx = 0.2;
       let ww = 0.6;
       let wy = 0.24; // measured from the floor line upwards
@@ -455,7 +484,7 @@ export function makeTextures() {
       actx.drawImage(treesDark[t][v], (v * 2 + 1) * TREE_S, t * TREE_S);
     }
   const windows = {};
-  for (const kind of ['res', 'com', 'ind']) {
+  for (const kind of ['res', 'com', 'ind', 'church', 'slit']) {
     windows[kind] = {
       big: { cell: 64, pat: scratch.createPattern(windowTexture(kind, 64), 'repeat') },
       small: { cell: 20, pat: scratch.createPattern(windowTexture(kind, 20), 'repeat') },

@@ -173,6 +173,30 @@ const NAMED = [
 const pick = (arr, id, seed) => arr[Math.floor(hash01(id, seed) * arr.length) % arr.length];
 
 // Resolve wall + roof colour for a building record from the tile data.
+// Looks that colour does not cover, by name: win = what the walls show ('church' tall windows, 'slit'
+// narrow ones from floor to roof, 'none'), bay = metres between them, rs = roof shape to use instead.
+const LOOKS = [
+  ['kalevan kirkko', { win: 'slit', bay: 3.4 }],
+  ['näsinneula', { win: 'none' }],
+  ['hotel torni', { rs: 'flat' }],
+];
+const NO_LOOK = {};
+export function buildingLook(b) {
+  if (b.look) return b.look;
+  let look = NO_LOOK;
+  const name = b.n || b.pn;
+  if (name) {
+    const n = name.toLowerCase();
+    for (const [key, v] of LOOKS)
+      if (n.includes(key)) {
+        look = v;
+        break;
+      }
+  }
+  b.look = look;
+  return look;
+}
+
 export function buildingColours(b) {
   let wall = b.c || null;
   let roof = b.rc || null;

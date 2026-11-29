@@ -147,6 +147,9 @@ export function buildingProps(t) {
   const rh = parseLen(t['roof:height']);
   if (rh > 0 && rh < 120) o.rh = rh;
   if (t['roof:orientation'] === 'across') o.ro = 1;
+  // which way a one-plane roof falls, as a compass bearing
+  const rd = parseFloat(t['roof:direction']);
+  if (isFinite(rd)) o.rd = Math.round(((rd % 360) + 360) % 360);
   const c = normColour(t['building:colour'] || t['building:color']);
   if (c) o.c = c;
   const rc = normColour(t['roof:colour'] || t['roof:color']);

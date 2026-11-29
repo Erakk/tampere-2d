@@ -6,6 +6,7 @@ import * as C from './config.mjs';
 import * as G from './lib/geom.mjs';
 import { classifyArea, buildingKind, buildingProps, roadInfo, railInfo, landmarkKind, parseLen, surfaceClass, CAR_CLASSES } from './lib/classify.mjs';
 import { planLanes } from './lib/lanes.mjs';
+import { landmarkParts } from './lib/landmarks.mjs';
 
 const { proj, TILE, TILES_X: NX, TILES_Y: NY, MIN_X, MIN_Y, MAX_X, MAX_Y, LO_FACTOR } = C;
 const LNX = NX / LO_FACTOR;
@@ -380,7 +381,10 @@ function resolveBuilding(b, parent) {
     }
     delete b.partArea;
   }
-  log('buildings with 3D parts:', withParts, 'orphan parts:', orphan);
+  // towers, drums and domes for a few landmarks that are mapped as a flat outline only
+  const made = landmarkParts(blds);
+  for (const p of made) parts.push(p);
+  log('buildings with 3D parts:', withParts, 'orphan parts:', orphan, '; hand-made landmark parts:', made.length);
 }
 const allBlds = blds.concat(parts);
 
@@ -1064,7 +1068,7 @@ const outBld = (b, ox, oy, ix, full) =>
   strip({
     id: b.id, k: b.k, h: b.h, mh: b.mh || undefined, lv: full ? b.lv : undefined,
     p: full ? b.rings.map((r) => enc(r, ox, oy)) : b.rings.map((r, i) => (i === 0 || Math.abs(G.ringArea(r)) > 60 ? enc(G.simplify(r, 0.7, true), ox, oy) : null)).filter(Boolean),
-    rs: b.rs, rh: full ? b.rh : undefined, ro: full ? b.ro : undefined, c: b.c, rc: b.rc, m: full ? b.m : undefined, rm: full ? b.rm : undefined,
+    rs: b.rs, rh: full ? b.rh : undefined, ro: full ? b.ro : undefined, rd: full ? b.rd : undefined, c: b.c, rc: b.rc, m: full ? b.m : undefined, rm: full ? b.rm : undefined,
     n: b.n, pn: full ? b.pn : undefined, o: full ? b.o : undefined, yr: full ? b.yr : undefined, part: full ? b.part : undefined, of: full ? b.of : undefined, hp: full ? b.hp : undefined,
     g: b.home !== ix && ix >= 0 ? 1 : undefined,
   });

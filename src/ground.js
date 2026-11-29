@@ -1209,7 +1209,7 @@ export class GroundBaker {
     }
     ctx.fillStyle = roof ? shade(b.col.roof, 0.88) : b.col.roof;
     ctx.fill(b.path);
-    if (roof) {
+    if (roof && roof.facets) {
       ctx.fillStyle = shade(b.col.roof, 1.13);
       for (const f of roof.facets) {
         if (f.lit <= 0.05) continue;
@@ -1222,7 +1222,34 @@ export class GroundBaker {
       }
     }
     ctx.stroke(b.path);
+    if (roof && roof.levels) {
+      // a dome: lighter towards the top, which leans a little further north
+      for (const [sc, up, tone] of [[0.74, 0.3, 1.05], [0.42, 0.62, 1.24]]) {
+        ctx.save();
+        ctx.translate(roof.cx * (1 - sc), roof.cy * (1 - sc) - k * roof.rh * up);
+        ctx.scale(sc, sc);
+        ctx.fillStyle = shade(b.col.roof, tone);
+        ctx.fill(b.path);
+        ctx.restore();
+      }
+    }
     if (k > 0) ctx.translate(0, k * he);
+  }
+
+  // The buildings of a tile from north to south, so that nearer ones overlap farther ones. The parts
+  // of one building stay together, from the ground up: a spire is drawn after the roof it rises from.
+  sorted(t) {
+    let list = t.cache.bldSorted;
+    if (list) return list;
+    const south = new Map();
+    list = t.bld.filter((b) => !b.hp);
+    for (const b of list) {
+      const id = b.of || b.id;
+      if (!(south.get(id) >= b.lbb[3])) south.set(id, b.lbb[3]);
+    }
+    for (const b of list) b.sortY = south.get(b.of || b.id);
+    list.sort((a, b) => a.sortY - b.sortY || (a.of || a.id) - (b.of || b.id) || (a.mh || 0) - (b.mh || 0) || a.h - b.h);
+    return (t.cache.bldSorted = list);
   }
 
   // Buildings baked into the ground raster for zoomed-out levels. They get the same
@@ -1230,8 +1257,7 @@ export class GroundBaker {
   flatBuildings(ctx, t, o) {
     const { s, view } = o;
     const k = o.oblique || 0;
-    let list = t.cache.bldSorted;
-    if (!list) list = t.cache.bldSorted = t.bld.filter((b) => !b.hp).sort((a, b) => a.lbb[3] - b.lbb[3]);
+    const list = this.sorted(t);
     ctx.lineWidth = Math.max(0.3, 0.7 / s);
     ctx.strokeStyle = 'rgba(20,24,34,0.4)';
     for (const b of list) {
@@ -1247,8 +1273,7 @@ export class GroundBaker {
   drawOverlay(ctx, t, o) {
     const { s, view } = o;
     const k = o.oblique || 0;
-    let list = t.cache.bldSorted;
-    if (!list) list = t.cache.bldSorted = t.bld.filter((b) => !b.hp).sort((a, b) => a.lbb[3] - b.lbb[3]);
+    const list = this.sorted(t);
     let ts = t.cache.treeOrder;
     if (!ts) {
       const n = (t.trees.length + t.treesG.length) / 4;
@@ -1282,7 +1307,7 @@ export class GroundBaker {
     const nb = list.length;
     const nt = ts.length;
     while (bi < nb || ti < nt) {
-      if (ti >= nt || (bi < nb && list[bi].lbb[3] <= ts[ti + 1])) {
+      if (ti >= nt || (bi < nb && list[bi].sortY <= ts[ti + 1])) {
         const b = list[bi++];
         const bb = b.lbb;
         if (bb[2] + 2 < view[0] || bb[0] - 2 > view[2] || bb[3] + 2 < view[1] || bb[1] - k * b.h - 2 > view[3]) continue;
