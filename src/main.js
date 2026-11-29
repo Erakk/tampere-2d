@@ -515,8 +515,9 @@ async function boot() {
     const surf = v.lv.level ? SURF.ROAD : data.surfaceAt(v.x, v.y);
     const onRoad = SOLID_ROAD.has(surf) || surf === SURF.COMMERCIAL || surf === SURF.INDUSTRIAL;
     const stuckInTrees = v.lv.level === 0 && inForest(v, v.x, v.y);
-    // flat out on tarmac only; grass, gravel and soft paths are slow
-    const vtop = stuckInTrees ? 2 : onRoad ? kind.vtop : surf === SURF.PATH_SOFT ? Math.min(22, kind.vtop) : 14;
+    // Flat out on tarmac only. Gravel and soft paths cost a third of the top speed, grass and other
+    // open ground half of it (a car: about 125 and 95 km/h). Among forest trees nothing moves fast.
+    const vtop = stuckInTrees ? 2 : onRoad ? kind.vtop : kind.vtop * (surf === SURF.PATH_SOFT ? 0.65 : 0.5);
     v.braking = false;
     if (up) {
       if (v.v < 0) v.v += kind.brake * 0.9 * dt;
@@ -533,7 +534,9 @@ async function boot() {
       v.braking = true;
     }
     if (!up && !down) v.v -= Math.sign(v.v) * Math.min(Math.abs(v.v), (1 + 0.02 * Math.abs(v.v)) * dt);
-    if (v.v > vtop) v.v -= ((v.v - vtop) * 2.5 + 5) * dt;
+    // Faster than the ground allows: a car that leaves the road at speed runs on and loses the extra
+    // over a few seconds, as on wet grass. Only undergrowth stops it short.
+    if (v.v > vtop) v.v -= (stuckInTrees ? (v.v - vtop) * 2.5 + 5 : (v.v - vtop) * 0.22 + 1.5) * dt;
     v.v = clamp(v.v, -10, 60);
     // the faster it goes, the less it can turn (keeps cornering forces believable)
     const maxSteer = Math.min(0.6, Math.atan((kind.wb * kind.grip) / Math.max(1, v.v * v.v)));

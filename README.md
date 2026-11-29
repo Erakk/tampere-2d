@@ -18,6 +18,8 @@ browser renderer and a small walk/drive demo on top.
   Pedestrians walk the footpaths and wait at the kerb for a gap; red trams run on the tram tracks and call at the stops.
 - **Any vehicle can be yours:** walk up to a parked car, or one standing in traffic, and take it. Hit one hard enough
   and it is knocked loose. Forests can be walked through but not driven through, and tree trunks are solid for vehicles.
+  Off the road a vehicle is slower but not crippled: half its top speed on grass and open ground, two thirds on
+  gravel, and one that leaves the road at speed loses the extra over a few seconds rather than at once.
 - Game-ready extras: a surface grid (road / grass / water / building …) for physics, building
   collision, street and district names, 572 landmarks, 3 700 named places of interest and a
   drivable road network graph.
