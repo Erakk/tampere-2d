@@ -5,6 +5,7 @@ import readline from 'node:readline';
 import * as C from './config.mjs';
 import * as G from './lib/geom.mjs';
 import { classifyArea, buildingKind, buildingProps, roadInfo, railInfo, landmarkKind, parseLen, surfaceClass, CAR_CLASSES } from './lib/classify.mjs';
+import { planLanes } from './lib/lanes.mjs';
 
 const { proj, TILE, TILES_X: NX, TILES_Y: NY, MIN_X, MIN_Y, MAX_X, MAX_Y, LO_FACTOR } = C;
 const LNX = NX / LO_FACTOR;
@@ -389,6 +390,16 @@ for (const l of lines) l.bb = G.bboxOf(l.g);
 // ---- road vertex index (crossings, signals)
 const RANK = { motorway: 9, trunk: 8, primary: 7, secondary: 6, tertiary: 5, unclassified: 4, residential: 4, living_street: 3, motorway_link: 6, trunk_link: 6, primary_link: 5, secondary_link: 5, tertiary_link: 4, busway: 3, service: 2, raceway: 2, road: 3 };
 const vkey = (x, y) => Math.round(x * 20) + ':' + Math.round(y * 20);
+
+// ---- lanes and widths that make sense along each road (see lib/lanes.mjs); auxRoads are the
+// strips of roadway it adds beside the roads: turn-lane pockets and the wedges where a road widens
+const lanePlan = planLanes(roads, vkey);
+const auxRoads = lanePlan.aux;
+{
+  const st = lanePlan.stats;
+  log('lane plan:', st.filled, 'one-way pieces took their lanes from the road around them,', st.split, 'from the street they split off;', st.pockets, 'pieces have turn-lane pockets (' + st.pocketLanes + ' lanes,', st.strips, 'strips,', st.ramps, 'running on along a slip road);', st.wedges, 'wedges where a road changes width');
+}
+
 const roadVerts = new Map();
 for (const r of roads) {
   const rk = RANK[r.k];
@@ -400,7 +411,8 @@ for (const r of roads) {
     const key = vkey(g[i], g[i + 1]);
     const prev = roadVerts.get(key);
     if (prev && prev.rk >= rk) continue;
-    roadVerts.set(key, { rk, w: r.w, a: Math.atan2(g[i1 + 1] - g[i0 + 1], g[i1] - g[i0]) });
+    // with turn-lane pockets the roadway is wider than the line's own lanes, and not centred on it
+    roadVerts.set(key, { rk, w: r.wf || r.w, cs: r.cs || 0, a: Math.atan2(g[i1 + 1] - g[i0 + 1], g[i1] - g[i0]) });
   }
 }
 
@@ -420,7 +432,10 @@ for (const n of nodes) {
   else if (hw === 'crossing') {
     if (t.crossing !== 'unmarked' && t.crossing !== 'no' && t['crossing:markings'] !== 'no') {
       const rv = roadVerts.get(vkey(x, y));
-      if (rv && rv.rk >= 3) p('crossing', { a: Math.round((rv.a * 180) / Math.PI), w: rv.w, sg: t.crossing === 'traffic_signals' || t['crossing:signals'] === 'yes' ? 1 : undefined });
+      if (rv && rv.rk >= 3) {
+        const at = rv.cs ? { x: x - Math.sin(rv.a) * rv.cs, y: y + Math.cos(rv.a) * rv.cs } : null; // the middle of the whole roadway
+        p('crossing', { ...at, a: Math.round((rv.a * 180) / Math.PI), w: rv.w, sg: t.crossing === 'traffic_signals' || t['crossing:signals'] === 'yes' ? 1 : undefined });
+      }
     }
   } else if (hw === 'traffic_signals') {
     const rv = roadVerts.get(vkey(x, y));
@@ -705,9 +720,9 @@ log('area pieces in detail tiles:', areaPieces);
 const LO_ROADS = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street', 'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link', 'pedestrian', 'busway']);
 const roadsHi = hi.map((t) => t.roads);
 const roadsLo = lo.map((t) => t.roads);
-for (const r of roads) {
+for (const r of roads.concat(auxRoads)) {
   distributeLine(r, r.w / 2 + 8, roadsHi, TILE, NX, NY);
-  if (LO_ROADS.has(r.k) && !r.tn) {
+  if (LO_ROADS.has(r.k) && !r.tn && !r.ax) {
     const s = { ...r, g: G.simplify(r.g, 1.2, false) };
     distributeLine(s, 24, roadsLo, LOT, LNX, LNY);
   }
@@ -1042,7 +1057,7 @@ const strip = (o) => {
 };
 const outArea = ({ a, p }, ox, oy, full) => strip({ k: a.k, p: p.map((r) => enc(r, ox, oy)), id: full ? a.id : undefined, n: full ? a.n : undefined, sub: a.sub, sp: a.sp, sf: a.sf, ov: full ? a.ov : undefined });
 const outRoad = (r, ox, oy, full) =>
-  strip({ id: full ? r.id : undefined, k: r.k, w: r.w, p: enc(r.g, ox, oy), n: r.n, ref: r.ref, ln: r.ln, ow: r.ow, rb: r.rb, br: r.br, tn: r.tn, ly: r.ly, sf: r.sf, ms: full ? r.ms : undefined, sv: full ? r.sv : undefined, lit: full ? r.lit : undefined, fw: r.fw, ac: full ? r.ac : undefined, cn: r.cn, sw: full ? r.sw : undefined, ov: full ? r.ov : undefined, fe: full ? r.fe : undefined });
+  strip({ id: full ? r.id : undefined, k: r.k, w: r.w, p: enc(r.g, ox, oy), n: r.n, ref: r.ref, ln: r.ln, ow: r.ow, rb: r.rb, br: r.br, tn: r.tn, ly: r.ly, sf: r.sf, ms: full ? r.ms : undefined, sv: full ? r.sv : undefined, lit: full ? r.lit : undefined, fw: r.fw, ac: full ? r.ac : undefined, cn: r.cn, sw: full ? r.sw : undefined, ov: full ? r.ov : undefined, fe: full ? r.fe : undefined, ax: r.ax, of: r.ax ? r.of : undefined, pk: full ? r.pk : undefined });
 const outRail = (r, ox, oy) => strip({ id: r.id, k: r.k, p: enc(r.g, ox, oy), br: r.br, tn: r.tn, ly: r.ly, sv: r.sv, ow: r.ow, ov: r.ov });
 const outLine = (l, ox, oy) => strip({ k: l.k, w: l.w, p: enc(l.g, ox, oy), sf: l.sf });
 const outBld = (b, ox, oy, ix, full) =>

@@ -278,7 +278,7 @@ function buildIndex(t, list, weightOf, extra) {
 function walkIndex(t) {
   return t.cache.walk || (t.cache.walk = buildIndex(t, t.roads, (r) => {
     let w = WALK[r.k];
-    if (!w || r.ac === 0) return 0;
+    if (!w || r.ac === 0 || r.ax) return 0;
     if (r.sf === 'd' || r.sf === 'g') w *= 0.3;
     return w;
   }));

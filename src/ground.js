@@ -762,16 +762,24 @@ export class GroundBaker {
     for (const r of vis) {
       const st = r.st;
       if (!st.car || r.k === 'service' || r.k === 'construction' || r.rb || r.sf) continue;
+      if (r.ax) continue; // a strip of roadway beside a road: the road draws the lines
       const lanes = r.ln || (r.ow ? 1 : 2);
       const major = st.rank >= 5;
       if (!major && lanes < 3) continue;
       if (L < 2 && st.rank < 6) continue;
       const edge = st.rank >= 8 ? 0.55 : 0.2;
       const lw = (r.w - 2 * edge) / lanes;
+      const pk = r.pk; // turn lanes beside the road: [left, right, lane width]
       if (st.rank >= 8 && L >= 2) {
         ctx.setLineDash([]);
-        ctx.stroke(offPath(r, r.w / 2 - edge));
-        ctx.stroke(offPath(r, -(r.w / 2 - edge)));
+        if (!(pk && pk[1])) ctx.stroke(offPath(r, r.w / 2 - edge));
+        if (!(pk && pk[0])) ctx.stroke(offPath(r, -(r.w / 2 - edge)));
+      }
+      if (pk) {
+        // the line between the through lanes and each turn lane
+        ctx.setLineDash([1.5, 3]);
+        for (let i = 0; i < pk[0]; i++) ctx.stroke(offPath(r, -(r.w / 2 + i * pk[2])));
+        for (let i = 0; i < pk[1]; i++) ctx.stroke(offPath(r, r.w / 2 + i * pk[2]));
       }
       if (lanes < 2) continue;
       if (r.ow) {

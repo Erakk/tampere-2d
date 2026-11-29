@@ -60,7 +60,7 @@ src/style.js                palette and landmark colours — change the look her
 src/textures.js, sprites.js procedural textures, tree/car/person sprites (no image files)
 examples/minimal.html       40-line example of using the engine in your own page
 map/                        the built map (89 MB) — this is the reusable asset
-tools/                      build pipeline and the local server
+tools/                      build pipeline, the local server, and the two map checks
 data/raw/                   downloaded OpenStreetMap extract (only needed for rebuilding; not in the repository)
 ```
 
@@ -183,6 +183,10 @@ Plain JSON, independent of the renderer, so it can be loaded into any engine.
     `ov: 1` marks a bridge that other roads, paths or tracks pass beneath (an overpass), and every other bridge way on
     the same slab. `fe` says which ends of an overpass or tunnel are open to the ordinary road (1 = start, 2 = end,
     3 = both): the ends where an ordinary road joins. Other ends continue into the next overpass / tunnel way.
+    `ln` and `w` are the road's *through* lanes and their roadway (left out when it is the usual 2, or 1 for a one-way road).
+    Turn lanes beside them are `pk: [left, right, laneWidth]`, counted in the direction of the line. The roadway of
+    those turn lanes, and the wedges where a road changes width, are extra entries with `ax: 1` and `of` = the id of
+    the road they belong to: draw and collide with them like road, but they are not roads to name or to route along.
   - `rails` — `rail` and `tram` centre lines (`ov` as for roads).
   - `bld` — buildings: kind `k`, height `h` and base height `mh` in metres, levels `lv`, roof shape `rs`,
     tagged colours `c` / `rc`, name `n`. `g: 1` marks a copy of a building whose home is a neighbouring tile;
@@ -206,9 +210,35 @@ All polygon outlines have positive signed area in map coordinates (clockwise on 
 2. `node tools/extract.mjs` — cuts the Tampere area out of the regional file (about 6 s).
 3. `node --max-old-space-size=8000 tools/build.mjs` — writes `map/` (about 20 s).
 4. `node tools/checklevels.mjs` — checks that every bridge and tunnel can be driven like a road (about 10 s).
+5. `node tools/checkroads.mjs` — checks that no road's edge jumps sideways along its length (about 10 s).
 
 The covered area is set in `tools/config.mjs` (`MIN_X`, `MIN_Y`, `TILES_X`, `TILES_Y`; keep the tile counts multiples of 4).
 Tag-to-map rules live in `tools/lib/classify.mjs`; tree density and the surface grid are in `tools/build.mjs`.
+
+### Lanes and widths
+
+OpenStreetMap gives lanes piece by piece: two lanes, three where a turn lane starts, two again after the junction,
+nothing at all on the next piece. Drawn as tagged, a road jumps in width every hundred metres. `tools/lib/lanes.mjs`
+plans each road as a whole instead:
+
+- A one-way piece without a lanes tag takes its lanes from the tagged pieces of the same road around it; where a
+  two-way street splits round an island, each half gets half of the street's lanes.
+- A stretch of up to 220 m with more lanes than the road before and after it is that road with turn lanes beside it.
+  Its through lanes keep their place, so lane lines and traffic run straight on, and the extra lanes become pockets
+  on the side the `turn:lanes` tags give (where nothing says: the side a slip road leaves or joins on, else next to
+  the oncoming carriageway, or the outside of a motorway).
+- A pocket that starts or ends in mid-block tapers; one that leads to or from a slip road runs on along it; one
+  that ends at a junction ends square, like a stop line.
+- Where the roadway itself changes width between two pieces (a real lane drop, another road class, a width tag),
+  wedges beside the narrower piece take it there over 6-25 m.
+- Widths come from one rule (`roadWidth` in `classify.mjs`): big roads are as wide as their lanes, streets are as
+  wide as streets are however their one or two lanes happen to be tagged, and a `width` tag is used when it is in
+  the range such a road could have.
+
+`node tools/checkroads.mjs` measures the result: at every joint between two pieces of a road it walks 40 m either
+way and reports any place where an edge of the roadway moves more than 0.8 m sideways within a metre. It also lists
+the roads whose through lanes change most often. `--road "Lempääläntie"` prints one road piece by piece, and
+`--at x,y` the measurements of the joint nearest to a position.
 
 ## Licence of the map data
 
@@ -226,6 +256,10 @@ Your own game code and art are not affected.
   rather than leaning like buildings, and there are no ramps: a deck is level from end to end. Where one bridge
   crosses another (four places, all at motorway interchanges) you stay on the one you drove onto, but the two decks
   are drawn in one pass and things on them can bump into each other.
+- Bridges and tunnels keep all their lanes in one roadway, without pockets or tapers, because their decks and tubes
+  are built from it. At eight of their ends the road therefore still changes width in a step of about a metre.
+- Lane counts are OpenStreetMap's. Where it says a road really narrows to one lane for a short stretch (Lempääläntie
+  south of Koivistonkylä does, twice), the map narrows too, with tapers.
 - The level logic follows OpenStreetMap's bridge and tunnel tags. Around the railway station the tracks are tagged
   as one long bridge and the pedestrian tunnels as a web of short pieces, so levels there can change in odd places.
 - Traffic is still simple: lights have two fixed phases without turn arrows, drivers head for a random far-away

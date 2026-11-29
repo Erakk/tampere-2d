@@ -8,6 +8,6 @@
     "extract": "node --max-old-space-size=6000 tools/extract.mjs",
     "build": "node --max-old-space-size=8000 tools/build.mjs",
     "stats": "node tools/stats.mjs",
-    "check": "node tools/checklevels.mjs"
+    "check": "node tools/checklevels.mjs && node tools/checkroads.mjs"
   }
 }

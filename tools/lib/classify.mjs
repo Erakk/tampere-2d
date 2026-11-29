@@ -164,13 +164,39 @@ export const CAR_CLASSES = new Set([
   'motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street', 'service',
   'motorway_link', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link', 'raceway', 'busway', 'road',
 ]);
-const LANE_W = { motorway: 3.6, trunk: 3.5, primary: 3.4, secondary: 3.3, tertiary: 3.2, motorway_link: 3.6, trunk_link: 3.5 };
+const LANE_W = {
+  motorway: 3.6, trunk: 3.5, primary: 3.4, secondary: 3.3, tertiary: 3.2, motorway_link: 3.6, trunk_link: 3.5,
+  primary_link: 3.2, secondary_link: 3.2, tertiary_link: 3.2,
+};
+// what a big road has beside its lanes (both sides together)
+const SHOULDER = { motorway: 2.2, trunk: 2.2, motorway_link: 1.6, trunk_link: 1.6, primary_link: 1.2, secondary_link: 1.2, tertiary_link: 1.2, primary: 0.6, secondary: 0.6, tertiary: 0.6 };
 const DEF_W = {
   motorway: 9.2, motorway_link: 5.5, trunk: 8, trunk_link: 5.2, primary: 7.5, primary_link: 4.8, secondary: 7,
   secondary_link: 4.6, tertiary: 6.5, tertiary_link: 4.4, unclassified: 5.6, residential: 5.6, living_street: 4.6,
   service: 3.8, pedestrian: 5, track: 2.8, cycleway: 3, footway: 2, path: 1.1, steps: 2.2, bridleway: 2, raceway: 8,
   construction: 6, busway: 3.6, road: 5,
 };
+
+export const laneWidth = (k) => LANE_W[k] || 3.1;
+// lanes a road has when nothing says otherwise
+export const defaultLanes = (k, ow) => (ow ? (k === 'motorway' ? 2 : 1) : 2);
+
+// Width of the roadway of a car road with `ln` lanes. Big roads are as wide as their lanes; a street is
+// as wide as streets are, however its one or two lanes happen to be tagged, and grows only beyond that.
+export function roadWidth(k, ln, ow, sv) {
+  if (k in SHOULDER) return ln * LANE_W[k] + SHOULDER[k];
+  let base = DEF_W[k] || 5;
+  if (k === 'raceway') return base;
+  if (k === 'service') base = sv === 'parking_aisle' ? 5.2 : sv === 'driveway' ? 3 : sv === 'alley' ? 3.4 : base;
+  else if (ow && (k === 'residential' || k === 'unclassified')) base *= 0.82;
+  const fits = ow ? 1 : 2;
+  if (ln < fits) return Math.min(base, 4.2); // a single-track road used both ways
+  return base + (ln - fits) * laneWidth(k);
+}
+// A width tag is believed when it is in the range such a road could have.
+export function widthTagOk(wd, model, ln) {
+  return wd > 0 && wd >= model * 0.55 && wd <= model * 1.6 && (!ln || wd >= ln * 2.4);
+}
 
 export function surfaceClass(s, k) {
   if (!s) {
@@ -218,19 +244,12 @@ export function roadInfo(t) {
   if (lanes > 0 && lanes < 12 && car) o.ln = lanes;
   let w = parseLen(t.width);
   if (!(w > 0.4 && w < 45)) w = NaN;
-  if (car && (!w || (o.ln && w < o.ln * 2.4))) {
-    if (o.ln) {
-      const lw = LANE_W[k] || 3.1;
-      w = o.ln * lw + (k === 'motorway' || k === 'trunk' ? 2.2 : 0.6);
-    } else {
-      w = DEF_W[k] || 5;
-      if (o.ow && (k === 'primary' || k === 'secondary' || k === 'tertiary' || k === 'residential' || k === 'unclassified')) w *= 0.82;
-      if (k === 'service') {
-        if (t.service === 'parking_aisle') w = 5.2;
-        else if (t.service === 'driveway') w = 3;
-        else if (t.service === 'alley') w = 3.4;
-      }
-    }
+  if (car) {
+    // first guess; the lane plan (lanes.mjs) settles lanes and width from the road as a whole
+    const model = roadWidth(k, o.ln || defaultLanes(k, o.ow), o.ow, t.service);
+    const num = (v) => (parseInt(v, 10) > 0 ? parseInt(v, 10) : undefined);
+    o.tg = { wd: w || undefined, f: num(t['lanes:forward']), b: num(t['lanes:backward']), tl: t['turn:lanes'], tf: t['turn:lanes:forward'], tb: t['turn:lanes:backward'] };
+    if (!widthTagOk(w, model, o.ln)) w = model;
   } else if (!w) {
     w = DEF_W[k] || 2;
     if (k === 'footway' && t.footway === 'sidewalk') w = 2.2;
