@@ -35,12 +35,18 @@
   #loading.on { opacity: 1; }
   #hint { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); padding: 7px 16px; font-size: 14px; font-weight: 700; color: #ffd98a; opacity: 0; transition: opacity 0.15s; pointer-events: none; white-space: nowrap; }
   #hint.on { opacity: 1; }
-  #banner { position: absolute; left: 50%; top: 74px; transform: translateX(-50%); padding: 7px 16px; font-size: 13px; font-weight: 600; opacity: 0; transition: opacity 0.3s; pointer-events: none; white-space: nowrap; }
+  #banner { position: absolute; left: 50%; top: 100px; transform: translateX(-50%); padding: 7px 16px; font-size: 13px; font-weight: 600; opacity: 0; transition: opacity 0.3s; pointer-events: none; white-space: nowrap; }
   #banner.on { opacity: 1; }
   #boot { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 10px; background: #1c2126; font-size: 15px; }
   #boot h1 { font-size: 34px; margin: 0; letter-spacing: 1px; }
   #boot .err { color: #ffb4a8; max-width: 620px; text-align: center; line-height: 1.5; }
-  @media (max-width: 1100px) { #jump { display: none; } }
+  #bPlaces { display: none; }
+  /* unless the screen is wide, the places open from a button instead of standing along the top */
+  @media (max-width: 1500px) {
+    #jump { display: none; }
+    #bPlaces { display: block; }
+    body.places #jump { display: flex; width: max-content; max-width: min(760px, 92vw); z-index: 5; }
+  }
 
   /* Phones and tablets (body.touch): a stick and a few buttons on the screen, and the panels moved out of their way. */
   #touch, #tools .tz { display: none; }
@@ -60,6 +66,10 @@
   body.driving #tGas, body.driving #tBrake { display: flex; }
   body.driving #tCar { display: none; }
   body.driving #tUse { right: 10px; bottom: 92px; width: 58px; height: 58px; font-size: 11px; }
+  body.touch #jump { display: none; }
+  body.touch #bPlaces { display: block; }
+  body.touch.places #jump { display: flex; top: 62px; width: max-content; max-width: 92vw; z-index: 5; }
+  body.touch #jump button { padding: 8px 11px; }
   body.touch #tools { top: 14px; right: auto; left: 50%; transform: translateX(-50%); flex-direction: row; flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100vw - 20px); }
   body.touch #tools button { padding: 7px 10px; }
   body.touch #tools .tz { display: block; min-width: 36px; font-size: 15px; line-height: 1; }
@@ -76,6 +86,8 @@
   @media (orientation: portrait) {
     body.touch #where { max-width: calc(100vw - 140px); }
     body.touch #tools { top: 88px; }
+    body.touch #bTilt { display: none; } /* one row of buttons across a phone held upright */
+    body.touch.places #jump { top: 138px; }
     body.touch #mini { top: 138px; }
     body.touch #banner { top: 250px; max-width: 86vw; }
     body.touch #hint { bottom: calc(176px + env(safe-area-inset-bottom)); }
@@ -97,6 +109,7 @@
 <div id="jump" class="panel"></div>
 <div id="status" class="panel"><div id="mode">On foot</div><div id="speed">0<small>km/h</small></div><div id="fps"></div></div>
 <div id="tools" class="panel">
+  <button id="bPlaces" title="Places to start from">Places</button>
   <button id="bMap" title="M">Map</button>
   <button id="bLabels" class="on" title="L">Labels</button>
   <button id="bTilt" class="on" title="P">3D lean</button>

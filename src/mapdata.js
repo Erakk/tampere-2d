@@ -411,6 +411,45 @@ export class MapData {
     }
     return out;
   }
+  // Is a point inside the outline of a building, or within `near` metres of one? Unlike collide() this
+  // counts buildings that stand on pillars or on a deck too (the arena over the railway): you can walk
+  // under those, but nobody should be put down there.
+  insideBuilding(x, y, near = 0) {
+    const t = this.hiAt(x, y, false);
+    if (!t) return false;
+    const lx = x - t.ox;
+    const ly = y - t.oy;
+    for (const b of t.bld) {
+      if (b.part || b.k === 'canopy' || b.k === 'bridge') continue;
+      const bb = b.bb;
+      if (x + near < bb[0] || x - near > bb[2] || y + near < bb[1] || y - near > bb[3]) continue;
+      let inside = false;
+      let best = Infinity;
+      for (const ring of b.rings) {
+        const n = ring.length;
+        let px = ring[n - 2];
+        let py = ring[n - 1];
+        for (let i = 0; i < n; i += 2) {
+          const cx = ring[i];
+          const cy = ring[i + 1];
+          if (cy > ly !== py > ly && lx < ((px - cx) * (ly - cy)) / (py - cy) + cx) inside = !inside;
+          if (near > 0) {
+            const dx = cx - px;
+            const dy = cy - py;
+            const l2 = dx * dx + dy * dy;
+            let u = l2 > 0 ? ((lx - px) * dx + (ly - py) * dy) / l2 : 0;
+            u = u < 0 ? 0 : u > 1 ? 1 : u;
+            const d = (lx - px - u * dx) ** 2 + (ly - py - u * dy) ** 2;
+            if (d < best) best = d;
+          }
+          px = cx;
+          py = cy;
+        }
+      }
+      if (inside || best < near * near) return true;
+    }
+    return false;
+  }
   // Push a circle out of building walls. Returns true if it touched something.
   collide(pos, r) {
     const list = this.nearPairs(pos.x, pos.y, r + 1, this._near || (this._near = []));

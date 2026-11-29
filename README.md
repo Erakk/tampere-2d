@@ -52,11 +52,16 @@ On a phone or tablet the game shows its own controls instead:
 | ▲ and ▼ (while driving) | accelerator and brake, for driving with two thumbs |
 | + and −, or a pinch | zoom |
 | Map | map view: drag to pan, pinch to zoom, tap anywhere to travel there |
+| Places | the list of places to start from |
 
 They appear when a touch screen is the device's main way in, or at the first touch. Add `#touch` to the address to
 try them with a mouse.
 
-The buttons along the top jump to well-known places. A link such as
+The buttons along the top (behind a **Places** button unless the window is wide) take you to fourteen places
+around the city: Keskustori, Näsinneula, the railway station, the cathedral, Pyynikki tower, Nokia Arena, Kaleva
+church, Pispala, Hervanta, Lielahti, Tesoma, Linnainmaa, Messukylä and Peltolammi. Each is a hand-picked spot on
+open ground with your car beside you (`JUMPS` in `src/main.js`). Travelling by tapping the map puts you on the
+nearest ground that is not water or a building, and the car on ground it can drive away from. A link such as
 `http://localhost:5173/#x=-943&y=-764&z=5` opens at a given position (metres from Keskustori) and zoom;
 add `&m=map` for the free camera and `&ui=0` to hide the HUD (handy for screenshots).
 
@@ -202,9 +207,10 @@ Plain JSON, independent of the renderer, so it can be loaded into any engine.
     those turn lanes, and the wedges where a road changes width, are extra entries with `ax: 1` and `of` = the id of
     the road they belong to: draw and collide with them like road, but they are not roads to name or to route along.
   - `rails` — `rail` and `tram` centre lines (`ov` as for roads).
-  - `bld` — buildings: kind `k`, height `h` and base height `mh` in metres, levels `lv`, roof shape `rs`,
-    tagged colours `c` / `rc`, name `n`. `g: 1` marks a copy of a building whose home is a neighbouring tile;
-    `part: 1` marks 3D building parts, `hp: 1` an outline that is replaced by its parts when drawn.
+  - `bld` — buildings: kind `k`, height `h` and base height `mh` in metres, levels `lv`, roof shape `rs`, roof
+    height `rh`, the compass bearing a one-plane roof falls towards `rd`, tagged colours `c` / `rc`, name `n`.
+    `g: 1` marks a copy of a building whose home is a neighbouring tile; `part: 1` marks 3D building parts
+    (`of` = the building they belong to, `pn` its name), `hp: 1` an outline that is replaced by its parts when drawn.
   - `trees` — flat list `x, y, crownRadius, type` (0 broadleaf, 1 birch, 2 spruce, 3 pine, 4 bush); `treesG` are neighbours' trees overlapping this tile.
   - `lines` — fences, hedges, walls, streams, cliffs, piers. `pts` — lamps, crossings (with road angle `a` and width `w`), benches, bus stops … `pois` — named shops, restaurants, services.
   - `surf` — 256 × 256 surface grid (2 m cells), run-length encoded as `code, count, code, count …`.
@@ -228,6 +234,19 @@ All polygon outlines have positive signed area in map coordinates (clockwise on 
 
 The covered area is set in `tools/config.mjs` (`MIN_X`, `MIN_Y`, `TILES_X`, `TILES_Y`; keep the tile counts multiples of 4).
 Tag-to-map rules live in `tools/lib/classify.mjs`; tree density and the surface grid are in `tools/build.mjs`.
+
+### Landmarks
+
+Churches, towers and other landmarks are mostly mapped in OpenStreetMap as many 3D parts: a nave, towers, spire
+wedges, the rings of a tower's pod. The renderer draws the parts of one building as one thing, in sections from
+the ground up (`prepGroup` in `src/buildings.js`), so a spire stands on the roof it rises from instead of being
+sorted under it. Roofs follow the tagged shape and height: gables with their end walls, lean-to roofs, pyramids,
+domes and onion domes. A church has tall pointed windows and crosses on its spires; a mast or a water tower has
+plain walls. Colours and a few special looks by name are in `src/style.js` (`NAMED`, `LOOKS`).
+
+Where OpenStreetMap has only a flat outline, `tools/lib/landmarks.mjs` adds hand-made parts at build time: the
+onion domes of the Orthodox church, the tower of Messukylä church, the cabin of the Pispala shot tower, the
+gallery of the Pyynikki look-out tower. They are stylised, not surveyed.
 
 ### Lanes and widths
 
@@ -264,6 +283,9 @@ Your own game code and art are not affected.
 ## Known limits
 
 - Heights are real where OpenStreetMap has them (about 20 % of buildings); the rest are estimated from building type and size.
+- Landmarks are as detailed as their mapping. The cathedral, Aleksanteri church, the Old Church, Näsinneula and
+  the Hervanta water tower are mapped in 3D; most other churches and the other water towers are plain outlines
+  with a guessed height, apart from the few with hand-made parts.
 - Trees inside forests, parks and gardens are generated (deterministically); only about 7 600 are individually mapped.
 - Terrain elevation is not included — the ridge at Pyynikki and the hill of Pispala are flat here, with cliffs drawn as lines.
 - Bridges are real over/under crossings, but their decks are drawn at street position with a shadow and a side face

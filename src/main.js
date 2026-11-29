@@ -10,16 +10,25 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('view');
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
+// Places to start from: a name and a spot in map metres. Each spot is open ground or a quiet street
+// just south of the place, so that it stands in view above you, with room for the car beside you.
+// They are picked and checked by hand: a point worked out from the landmark can be indoors, in a
+// forest or on a main road.
 const JUMPS = [
   ['Keskustori', 0, 0],
-  ['Näsinneula', 'näsinneula'],
-  ['Railway station', 'rautatieasema'],
-  ['Cathedral', 'tuomiokirkko'],
-  ['Pyynikki tower', 'pyynikin näkötorni'],
-  ['Nokia Arena', 'nokia arena'],
-  ['Kaleva church', 'kalevan kirkko'],
-  ['Pispala', 'haulitorni'],
-  ['Hervanta', 'hervannan vesitorni'],
+  ['Näsinneula', -937, -730],
+  ['Railway station', 623, -6],
+  ['Cathedral', 456, -450],
+  ['Pyynikki tower', -1524, 214],
+  ['Nokia Arena', 700, 580],
+  ['Kaleva church', 1755, -60],
+  ['Pispala', -2640, -761],
+  ['Hervanta', 3816, 4983],
+  ['Lielahti', -4907, -2377],
+  ['Tesoma', -7003, -778],
+  ['Linnainmaa', 6691, 262],
+  ['Messukylä', 4656, 1620],
+  ['Peltolammi', -623, 4850],
 ];
 
 async function boot() {
@@ -102,21 +111,45 @@ async function boot() {
     if (!data.hiAt(pos.x, pos.y)) return false;
     const free = (x, y) => {
       const s = data.surfaceAt(x, y);
-      return s !== SURF.WATER && s !== SURF.BUILDING && s !== -1;
+      return s !== SURF.WATER && s !== SURF.BUILDING && s !== -1 && !data.insideBuilding(x, y, 0.8);
     };
     if (free(pos.x, pos.y)) return true;
-    for (let r = 3; r < 400; r += 3)
-      for (let i = 0; i < 16; i++) {
-        const a = (i / 16) * Math.PI * 2 + r;
+    // Outwards in rings, as far as it takes: the middle of Näsijärvi is kilometres from the shore.
+    // A ring that reaches into map that is not loaded yet waits for it (the answer may be there).
+    for (let r = 3; r < 6000; r += Math.max(3, r * 0.05)) {
+      const n = r < 60 ? 16 : 32;
+      let unknown = false;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + r;
         const x = pos.x + Math.cos(a) * r;
         const y = pos.y + Math.sin(a) * r;
-        if (data.hiAt(x, y) && free(x, y)) {
+        if (x < B.minX + 5 || x > B.maxX - 5 || y < B.minY + 5 || y > B.maxY - 5) continue;
+        if (!data.hiAt(x, y)) unknown = true;
+        else if (free(x, y)) {
           pos.x = x;
           pos.y = y;
           return true;
         }
       }
+      if (unknown) return false;
+    }
     return true;
+  }
+  // The closest ground to (x, y) that a vehicle can stand on: not water, forest or a building.
+  function carSpot(x, y) {
+    const ok = (px, py) => {
+      const s = data.surfaceAt(px, py);
+      return s !== SURF.WATER && s !== SURF.BUILDING && s !== SURF.FOREST && s !== -1 && !data.insideBuilding(px, py, 1.8);
+    };
+    if (ok(x, y)) return { x, y };
+    for (let r = 2; r < 80; r += 2)
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2 + r;
+        const px = x + Math.cos(a) * r;
+        const py = y + Math.sin(a) * r;
+        if (Math.hypot(px - player.x, py - player.y) > 2.2 && ok(px, py)) return { x: px, y: py };
+      }
+    return { x, y };
   }
   function travel(x, y, label) {
     x = clamp(x, B.minX + 5, B.maxX - 5);
@@ -458,12 +491,13 @@ async function boot() {
     const btn = document.createElement('button');
     btn.textContent = label;
     btn.onclick = () => {
-      if (typeof a === 'number') return travel(a, b, label);
-      const lm = data.landmarks.find((l) => l.n.toLowerCase().includes(a));
-      if (lm) travel(lm.x, lm.y + 30, lm.n);
+      document.body.classList.remove('places');
+      travel(a, b, label);
     };
     $('jump').appendChild(btn);
   }
+  // on a small or a touch screen the list of places opens from a button
+  $('bPlaces').onclick = () => document.body.classList.toggle('places');
 
   // ---------------------------------------------------------------- simulation
   const SOLID_ROAD = new Set([SURF.ROAD, SURF.PAVED, SURF.PATH_PAVED, SURF.DECK, SURF.RAIL]);
@@ -656,6 +690,11 @@ async function boot() {
       if (settle(pendingPlace)) {
         player.x = pendingPlace.x;
         player.y = pendingPlace.y;
+        // put down far from where the map was tapped (on the shore of a lake, say): look there at once
+        if (Math.hypot(R.cam.x - player.x, R.cam.y - player.y) > 60) {
+          R.cam.x = player.x;
+          R.cam.y = player.y;
+        }
         data.snapLevel(player.lv, player.x, player.y);
         const v = player.veh || lastVeh;
         v.lv.level = player.lv.level;
@@ -665,9 +704,10 @@ async function boot() {
           v.x = player.x;
           v.y = player.y;
         } else {
-          // your last vehicle comes along
-          v.x = player.x + 3.5;
-          v.y = player.y + 2;
+          // your last vehicle comes along, on ground it can drive away from
+          const spot = carSpot(player.x + 3.5, player.y + 2);
+          v.x = spot.x;
+          v.y = spot.y;
           if (v.lv.level === 0) data.collide(v, 1.4);
           else data.constrainLevel(v.lv, v, 1);
           if (!vehicles.includes(v)) vehicles.push(v);
